@@ -152,7 +152,9 @@ export function toCSV(state) {
     if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stop spreadsheets running notes as formulas
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const rows = newestFirst(state.txs).map(t =>
+  // Payments that didn't come from an account get their own type, so they don't add to money out.
+  const others = state.buys.flatMap(b => (b.others || []).map(o => ({ ...o, type: 'outside', account: '', category: 'Installments', buy: b.id })));
+  const rows = newestFirst([...state.txs, ...others]).map(t =>
     [t.date, t.type, (t.amount / 100).toFixed(2), state.currency, name(t.account), t.to ? name(t.to) : '', t.category || '', t.person ? who(t.person) : '', t.owed ? 'Yes' : '', t.note || '', state.buys.find(b => b.id === t.buy)?.name ?? ''].map(cell).join(','));
   return ['Date,Type,Amount,Currency,Account,To account,Category,Person,To be settled,Note,Installment for', ...rows].join('\r\n');
 }
@@ -197,7 +199,13 @@ export function readBackup(json) {
       || !Array.isArray(b.amounts) || !b.amounts.length || b.amounts.length > 360 || !b.amounts.every(n => Number.isSafeInteger(n) && n > 0)
       || !Number.isInteger(b.before) || b.before < 0 || b.before > b.amounts.length || (b.person && !pids.has(b.person))) bad();
     bids.add(b.id);
-    return { id: b.id, name: b.name, first: b.first, amounts: [...b.amounts], before: b.before, down: Number.isSafeInteger(b.down) && b.down > 0 ? b.down : 0, ...(b.person ? { person: b.person } : {}) };
+    if (b.others !== undefined && !Array.isArray(b.others)) bad();
+    const oids = new Set(), others = (b.others || []).map(o => {
+      if (!o || !str(o.id) || oids.has(o.id) || !Number.isSafeInteger(o.amount) || o.amount <= 0 || !str(o.date) || !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) bad();
+      oids.add(o.id);
+      return { id: o.id, amount: o.amount, date: o.date, note: str(o.note) ? o.note : '', created: Number(o.created) || 0 };
+    });
+    return { id: b.id, name: b.name, first: b.first, amounts: [...b.amounts], before: b.before, down: Number.isSafeInteger(b.down) && b.down > 0 ? b.down : 0, ...(b.person ? { person: b.person } : {}), ...(others.length ? { others } : {}) };
   });
   const usual = d.plan && [d.plan.in, d.plan.out].every(n => Number.isSafeInteger(n) && n >= 0) ? { plan: { in: d.plan.in, out: d.plan.out } } : {};
   const txIds = new Set();

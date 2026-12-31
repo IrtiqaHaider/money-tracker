@@ -45,7 +45,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 19; // keep in step with CACHE in sw.js
+const VERSION = 20; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -272,6 +272,7 @@ function buysPage() {
   ${done.length ? `<section class="card"><h2>Finished</h2>${done.map(buyRow).join('')}</section>` : ''}
   ${all.length ? '<button class="btn" data-act="new-buy">Add a purchase</button>' : ''}`;
 }
+const otherRow = o => `<button class="row" data-act="edit-other" data-id="${esc(o.id)}">${catBadge('Installments')}<div><span>${esc(o.note || 'Payment')}</span><span class="soft small">Not from my accounts</span></div><span class="num">${money(o.amount)}</span></button>`;
 const PART = { paid: () => 'Paid', late: r => (r.got ? `Late · ${money(r.left)} left` : 'Late'), part: r => `Partly paid · ${money(r.left)} left`, pending: () => 'Pending' };
 const partRow = r => `<button class="row part ${r.status}" data-act="edit-part" data-v="${r.n - 1}"><span class="badge" aria-hidden="true">${r.n}</span><div><span>${shortDay(r.due)}</span><span class="soft small">${PART[r.status](r)}</span></div><span class="num">${money(r.amount)}</span></button>`;
 function buyPage() {
@@ -283,7 +284,7 @@ function buyPage() {
     <span class="soft small">${s.next ? `Next: ${money(s.next.left)} ${dueText(s.next.due)}. Last one ${shortDay(s.end)}.` : s.extra ? `You paid ${money(s.extra)} more than planned.` : 'Nothing left to pay.'}${b.down ? ` The full cost includes a down payment of ${money(b.down)}.` : ''}${b.person ? ` For ${esc(personName(b.person))}.` : ''}</span></section>
   ${s.next ? `<button class="btn" data-act="pay-buy" data-id="${esc(b.id)}">Record a payment</button><br>` : ''}
   <section class="card"><h2>Installments</h2>${open.length ? '<p class="soft small">Tap one to change its amount.</p>' : ''}${open.slice(0, 6).map(partRow).join('')}${fold(`Show ${open.length - 6} later`, open.slice(6))}${fold(`Show ${paid.length} paid`, paid)}</section>
-  <section class="card"><h2>Payments</h2>${s.payments.length ? core.newestFirst(s.payments).map(t => `<div class="day">${shortDay(t.date)}</div>${txRow(t)}`).join('') : '<p class="soft">None recorded here yet.</p>'}${b.before ? `<p class="soft small">${b.before} paid before you added this.</p>` : ''}</section>`;
+  <section class="card"><h2>Payments</h2>${s.payments.length ? core.newestFirst(s.payments).map(t => `<div class="day">${shortDay(t.date)}</div>${t.other ? otherRow(t) : txRow(t)}`).join('') : '<p class="soft">None recorded here yet.</p>'}${b.before ? `<p class="soft small">${b.before} paid before you added this.</p>` : ''}</section>`;
 }
 const lookCard = () => {
   const l = look(), cap = s => s[0].toUpperCase() + s.slice(1);
@@ -344,7 +345,7 @@ function startTx(over) {
   draft = { type: 'out', amount: '', account, to: '', category: '', person: '', owed: false, buy: '', date: core.localDate(), note: '', ...over };
 }
 function txSheet() {
-  const d = draft, t = d.type;
+  const d = draft, t = d.type; d.direct = false;
   if (!d.account && (t === 'transfer' || !d.person)) d.account = active()[0]?.id || '';
   if (t === 'transfer' && (!d.to || d.to === d.account)) d.to = active().find(a => a.id !== d.account)?.id || '';
   const owed = t !== 'transfer' && d.person && d.owed;
@@ -366,13 +367,15 @@ function txSheet() {
 }
 /** The short form behind a shortcut: amount, account, save. Everything else is already known. */
 function quickSheet() {
-  const d = draft;
+  const d = draft, none = d.direct && !d.account;
   open(`<form data-form="tx" novalidate>${title(esc(d.title || d.note))}
     <div class="amount"><span class="soft">${esc(state.currency)}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" value="${esc(d.amount)}"></div>
-    ${d.hint ? `<p class="soft small">${d.hint}</p>` : ''}
+    ${d.hint && !d.other ? `<p class="soft small">${d.hint}</p>` : ''}
     ${d.amounts.length ? `<div class="chips usual" aria-label="Recent amounts">${d.amounts.map(n => `<button type="button" data-act="amount" data-v="${core.toInput(n)}">${money(n)}</button>`).join('')}</div>` : ''}
-    <label class="f">Paid from<select name="account">${options(d.account)}${d.person ? '<option value="">Outside my accounts</option>' : ''}</select></label>
-    <p class="err" role="alert"></p><button class="btn">Save</button><button type="button" class="btn alt" data-act="details">Change date or details</button></form>`);
+    ${d.other ? '' : `<label class="f">Paid from<select name="account">${options(d.account)}${d.direct ? `<option value="" ${none ? 'selected' : ''}>Not from my accounts</option>` : d.person ? '<option value="">Outside my accounts</option>' : ''}</select></label>`}
+    ${none ? '<p class="soft small">Counts towards this purchase only. Your balances and spending stay as they are.</p>' : ''}
+    ${d.direct ? `<label class="f">Date<input type="date" name="date" value="${esc(d.date)}"></label><label class="f">Note (optional)<input name="note" maxlength="120" autocomplete="off" value="${esc(d.note)}"></label>` : ''}
+    <p class="err" role="alert"></p><button class="btn">Save</button>${d.other ? '<button type="button" class="btn danger" data-act="delete-other">Delete</button>' : none ? '<button type="button" class="btn alt" data-act="another">Save and add another</button>' : `<button type="button" class="btn alt" data-act="details">${d.direct ? 'More details' : 'Change date or details'}</button>`}</form>`);
   sheet.querySelector('[name=amount]').focus();
 }
 function readDraft() {
@@ -383,8 +386,22 @@ function readDraft() {
   }
 }
 const fail = (msg, hint = false) => { const p = sheet.querySelector('.err'); p.textContent = msg; p.classList.toggle('hint', hint); };
+/** Saves a payment that didn't come from an account. It is kept with the purchase, not in Activity. */
+function saveOther(again) {
+  const d = draft, amount = core.parseAmount(d.amount), b = buyOf(d.buy);
+  if (!amount) return fail('Enter an amount, like 1250 or 99.50.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return fail('Pick a date.');
+  const o = { id: d.other || uid(), amount, date: d.date, note: d.note.trim(), created: d.created || Date.now() }, list = b.others || [];
+  if (!setOthers(b.id, d.other ? list.map(x => (x.id === o.id ? o : x)) : [...list, o])) return;
+  const s = B.standing(state, buyOf(b.id), core.localDate());
+  toast(`${b.name}: ${s.done} of ${s.count} paid`);
+  if (!again || !s.next) return sheet.close();
+  payBuy(b.id, { account: '', amount: '', date: d.date });
+}
+const setOthers = (id, others) => commit({ ...state, buys: state.buys.map(b => { if (b.id !== id) return b; const { others: old, ...rest } = b; return others.length ? { ...rest, others } : rest; }) });
 function saveTx() {
   readDraft();
+  if (draft.direct && !draft.account) return saveOther();
   const d = draft, amount = core.parseAmount(d.amount);
   if (!amount) return fail('Enter an amount, like 1250 or 99.50.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return fail('Pick a date.');
@@ -538,7 +555,7 @@ function readBuy() {
   if (before === null || before > count) return { error: `Enter how many are already paid, from 0 to ${count}.` };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.first.value)) return { error: 'Pick the first due date.' };
   if (down === null) return { error: 'Enter the down payment as a number, or leave it empty.' };
-  return { buy: { id: bf?.id || uid(), name, first: f.first.value, amounts: bf ? B.resize(bf.amounts, count) : Array(count).fill(amount), before, down, ...(f.person?.value ? { person: f.person.value } : {}) } };
+  return { buy: { id: bf?.id || uid(), name, first: f.first.value, amounts: bf ? B.resize(bf.amounts, count) : Array(count).fill(amount), before, down, ...(f.person?.value ? { person: f.person.value } : {}), ...(bf?.others ? { others: bf.others } : {}) } };
 }
 function buyOutcome() {
   const { buy: b } = readBuy();
@@ -549,12 +566,17 @@ function saveBuy() {
   if (error) return fail(error);
   if (commit({ ...state, buys: bf ? state.buys.map(x => (x.id === b.id ? b : x)) : [...state.buys, b] })) { sheet.close(); toast('Saved'); }
 }
-function payBuy(id) {
+function payBuy(id, over = {}) {
   const b = buyOf(id), { next } = B.standing(state, b, core.localDate());
   if (!active().length) { toast('Add an account first'); return editAccount(); }
-  startTx({ category: 'Installments', buy: id, person: b.person || '', owed: !!person(b.person)?.settles, amount: core.toInput(next.left), amounts: [], title: b.name,
-    hint: `${money(next.left)} is left on installment ${next.n}. Pay less, and the rest stays pending. Pay more, and it counts towards the next one.` });
+  startTx({ direct: true, category: 'Installments', buy: id, person: b.person || '', owed: !!person(b.person)?.settles, amount: core.toInput(next.left), amounts: [], title: b.name,
+    hint: `${money(next.left)} is left on installment ${next.n}. Pay less, and the rest stays pending. Pay more, and it counts towards the next one.`, ...over });
   quickSheet(); sheet.querySelector('[name=amount]').select();
+}
+function editOther(id) {
+  const b = buyOf(buyId), o = b.others.find(x => x.id === id);
+  startTx({ direct: true, other: id, buy: b.id, account: '', amount: core.toInput(o.amount), amounts: [], date: o.date, note: o.note, created: o.created, title: b.name });
+  quickSheet();
 }
 let pf = null;
 function editPart(i) {
@@ -841,8 +863,10 @@ const actions = {
   cat: b => { draft.category = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
   buy: b => { buyId = b.dataset.id; tab = 'buy'; render(true); scrollTo(0, 0); },
   'new-buy': () => editBuy(), 'edit-buy': b => editBuy(b.dataset.id), 'pay-buy': b => payBuy(b.dataset.id), 'edit-part': b => editPart(+b.dataset.v),
+  'edit-other': b => editOther(b.dataset.id), another: () => { readDraft(); saveOther(true); },
+  'delete-other': b => { if (armed(b, 'Tap again to delete') && setOthers(draft.buy, buyOf(draft.buy).others.filter(o => o.id !== draft.other))) { sheet.close(); toast('Deleted'); } },
   later: b => { pf.later = b.dataset.v === 'yes'; press(b); },
-  'delete-buy': b => { if (armed(b, 'Tap again. Payments stay in Activity') && commit({ ...state, buys: state.buys.filter(x => x.id !== bf.id), txs: state.txs.map(t => { if (t.buy !== bf.id) return t; const { buy, ...rest } = t; return rest; }) })) { sheet.close(); toast('Deleted. The payments are still in Activity.'); } },
+  'delete-buy': b => { if (armed(b, bf.others ? 'Tap again. Only account payments are kept' : 'Tap again. Payments stay in Activity') && commit({ ...state, buys: state.buys.filter(x => x.id !== bf.id), txs: state.txs.map(t => { if (t.buy !== bf.id) return t; const { buy, ...rest } = t; return rest; }) })) { sheet.close(); toast(bf.others ? 'Deleted. Payments from your accounts are still in Activity.' : 'Deleted. The payments are still in Activity.'); } },
   'edit-tx': b => { const t = state.txs.find(x => x.id === b.dataset.id); draft = { to: '', category: '', person: '', owed: false, buy: '', ...t, amount: core.toInput(t.amount) }; txSheet(); },
   'delete-tx': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, txs: state.txs.filter(t => t.id !== draft.id) })) { sheet.close(); toast('Deleted'); } },
   'new-account': () => editAccount(), 'edit-account': b => editAccount(b.dataset.id),
@@ -922,6 +946,7 @@ document.addEventListener('change', e => {
   if (t.name === 'person' && t.closest('[data-form=tx]')) { readDraft(); draft.owed = !!person(draft.person)?.settles; txSheet(); }
   if (t.name === 'buy' && t.closest('[data-form=tx]')) { readDraft(); if (draft.buy && !draft.category) draft.category = 'Installments'; txSheet(); }
   if (t.name === 'owed' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
+  if (t.name === 'account' && draft?.direct && t.closest('[data-form=tx]')) { readDraft(); quickSheet(); }
   if (t.name === 'account' && draft?.type === 'transfer' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
 });
 addEventListener('storage', e => {

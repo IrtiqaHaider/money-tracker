@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dueDate, daysUntil, standing, allStandings, resize, changeAmount } from '../app/buys.js';
-import { emptyState, readBackup, quickAdds, toCSV } from '../app/core.js';
+import { emptyState, readBackup, quickAdds, toCSV, balance, monthTotals } from '../app/core.js';
 const buy = (o = {}) => ({ id: 'b', name: 'Phone', first: '2026-01-31', amounts: [1000, 1000, 1000, 1000], before: 0, down: 0, ...o });
 const pay = (id, amount, o = {}) => ({ id, type: 'out', amount, account: 'a', date: '2026-02-01', note: '', created: 1, category: 'Installments', buy: 'b', ...o });
 const state = (b, txs) => ({ ...emptyState(), accounts: [{ id: 'a', name: 'Bank', kind: 'Bank', last4: '', opening: 0, archived: false, color: 0 }], buys: [b], txs });
@@ -33,6 +33,13 @@ test('backups keep purchases, still open older files, and refuse damage', () => 
   const { buys, ...old } = state(buy(), []); assert.deepEqual(readBackup(JSON.stringify(old)).buys, []);
   assert.equal(readBackup(JSON.stringify({ ...s, buys: [] })).txs[0].buy, undefined);
   for (const o of [{ amounts: [] }, { amounts: [0] }, { amounts: [1.5] }, { before: 9 }, { first: '2026-02-31' }, { first: 'x' }, { name: 1 }, { person: 'nobody' }]) assert.throws(() => readBackup(JSON.stringify(state(buy(o), []))), JSON.stringify(o));
+});
+test('payments not from an account count here and nowhere else', () => {
+  const b = buy({ others: [{ id: 'o1', amount: 1500, date: '2026-01-05', note: 'Fridge given', created: 1 }] }), s = state(b, [pay('1', 700)]), r = standing(s, b, '2026-02-10');
+  assert.deepEqual([r.done, r.paid, r.left, r.payments.length], [2, 2200, 1800, 2]);
+  assert.equal(balance(s, s.accounts[0]), -700); assert.deepEqual(monthTotals(s, '2026-01'), { in: 0, out: 0 });
+  assert.deepEqual(readBackup(JSON.stringify(s)), s); assert.match(toCSV(s), /2026-01-05,outside,15\.00,PKR,,,Installments,,,Fridge given,Phone/);
+  const o = b.others[0]; for (const others of [{}, [{ ...o, amount: 0 }], [{ ...o, date: 'x' }], [o, o], [null]]) assert.throws(() => readBackup(JSON.stringify(state(buy({ others }), []))), JSON.stringify(others));
 });
 test('payments stay out of Quick add and are named in the export', () => {
   const s = state(buy(), [1, 2, 3].map(i => pay(String(i), 5, { note: 'Part' }))); assert.ok(!quickAdds(s, '2026-02-02').some(q => q.label === 'Part')); assert.match(toCSV(s), /Installment for\r\n.*Phone/);

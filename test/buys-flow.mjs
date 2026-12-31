@@ -27,5 +27,17 @@ export default async function buysFlow({ js, until, nav, click, set, submit, clo
   // Finishing, then deleting keeps the payments.
   await click('[data-act=pay-buy]'); await set('amount', '24000'); await submit(); await closed(); await click('[data-tab=buys]'); assert.match(await text(), /Finished[\s\S]*6 of 6 paid/); await click('[data-act=buy]'); assert.match(await text(), /All paid/);
   await click('[data-act=edit-buy]'); await click('[data-act=delete-buy]'); assert.equal((await saved()).buys.length, 1); await click('[data-act=delete-buy]'); await closed(); const s = await saved(); assert.equal(s.buys.length, 0); assert.equal(s.txs.length, 5); assert.ok(s.txs.every(t => !t.buy));
+  // A history of uneven payments that didn't come from an account: listed and counted, with balances and spending untouched.
+  await click('[data-act=new-buy]'); await type('name', 'Fridge'); await type('amount', '10000'); await type('count', '6'); await type('first', await day(3)); await submit(); await closed(); await click('[data-act=buy]');
+  const before = await saved(), pick = v => js(`(()=>{const e=document.querySelector('#sheet [name=account]');e.value=${JSON.stringify(v)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await click('[data-act=pay-buy]'); await set('amount', '7,500'); await pick(''); assert.equal(await js(`document.querySelector('#sheet [name=amount]').value`), '7,500'); await set('date', '2026-09-13'); await set('note', 'Paid by cousin'); await shot('57-other.png');
+  await click('[data-act=another]'); await until(`document.querySelector('#sheet [name=amount]').value===''`); await submit(); await err('/Enter an amount/'); assert.equal(await js(`document.querySelector('#sheet [name=account]').value+document.querySelector('#sheet [name=date]').value`), '2026-09-13');
+  await set('amount', '4500'); await submit(); await closed(); assert.match(await text(), /1 of 6 paid/); assert.match(await text(), /Paid by cousin\s+Not from my accounts/); assert.match(await text(), /PKR 8,000 left/); await js(`document.querySelector('#toast').classList.remove('on')`); await js('scrollTo(0,9999)'); await shot('58-others.png');
+  await click('[data-act=edit-buy]'); await type('name', 'Big fridge'); await submit(); await closed(); await click('[data-act=edit-other]'); await set('note', 'Edited'); await submit(); await closed();
+  let now = await saved(); assert.deepEqual(now.txs, before.txs); assert.deepEqual(now.buys[0].others.map(o => o.amount).sort(), [450000, 750000]); assert.ok(now.buys[0].others.some(o => o.note === 'Edited'));
+  await click('[data-act=edit-other]'); await click('[data-act=delete-other]'); await click('[data-act=delete-other]'); await closed(); assert.equal((await saved()).buys[0].others.length, 1);
+  // Choosing an account again makes it an ordinary dated payment.
+  await click('[data-act=pay-buy]'); await pick(''); await pick(before.accounts[0].id); await set('amount', '100'); await set('date', '2026-09-20'); await submit(); await closed(); now = await saved(); assert.equal(now.txs.length, before.txs.length + 1); assert.equal(now.txs.at(-1).date, '2026-09-20'); assert.equal(now.buys[0].others.length, 1);
+  await nav(); await click('[data-tab=buys]'); await click('[data-act=buy]'); await click('[data-act=edit-buy]'); await click('[data-act=delete-buy]'); await click('[data-act=delete-buy]'); await closed(); assert.equal((await saved()).buys.length, 0);
   assert.deepEqual(errors, []); console.log('All installment checks passed');
 }
