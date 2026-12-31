@@ -200,12 +200,13 @@ export function readBackup(json) {
       || !Number.isInteger(b.before) || b.before < 0 || b.before > b.amounts.length || (b.person && !pids.has(b.person))) bad();
     bids.add(b.id);
     if (b.others !== undefined && !Array.isArray(b.others)) bad();
+    if (b.every !== undefined && !(b.every && Number.isInteger(b.every.n) && b.every.n >= 1 && b.every.n <= 60 && ['week', 'month', 'year'].includes(b.every.unit))) bad();
     const oids = new Set(), others = (b.others || []).map(o => {
       if (!o || !str(o.id) || oids.has(o.id) || !Number.isSafeInteger(o.amount) || o.amount <= 0 || !str(o.date) || !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) bad();
       oids.add(o.id);
       return { id: o.id, amount: o.amount, date: o.date, note: str(o.note) ? o.note : '', created: Number(o.created) || 0 };
     });
-    return { id: b.id, name: b.name, first: b.first, amounts: [...b.amounts], before: b.before, down: Number.isSafeInteger(b.down) && b.down > 0 ? b.down : 0, ...(b.person ? { person: b.person } : {}), ...(others.length ? { others } : {}) };
+    return { id: b.id, name: b.name, first: b.first, amounts: [...b.amounts], before: b.before, down: Number.isSafeInteger(b.down) && b.down > 0 ? b.down : 0, ...(b.person ? { person: b.person } : {}), ...(b.every ? { every: { n: b.every.n, unit: b.every.unit } } : {}), ...(others.length ? { others } : {}) };
   });
   const usual = d.plan && [d.plan.in, d.plan.out].every(n => Number.isSafeInteger(n) && n >= 0) ? { plan: { in: d.plan.in, out: d.plan.out } } : {};
   const txIds = new Set();

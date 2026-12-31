@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dueDate, daysUntil, standing, allStandings, resize, changeAmount } from '../app/buys.js';
+import { cycle, cycleText, dueDate, daysUntil, standing, allStandings, resize, changeAmount } from '../app/buys.js';
 import { emptyState, readBackup, quickAdds, toCSV, balance, monthTotals } from '../app/core.js';
 const buy = (o = {}) => ({ id: 'b', name: 'Phone', first: '2026-01-31', amounts: [1000, 1000, 1000, 1000], before: 0, down: 0, ...o });
 const pay = (id, amount, o = {}) => ({ id, type: 'out', amount, account: 'a', date: '2026-02-01', note: '', created: 1, category: 'Installments', buy: 'b', ...o });
@@ -9,6 +9,13 @@ const state = (b, txs) => ({ ...emptyState(), accounts: [{ id: 'a', name: 'Bank'
 test('due dates keep their day and fit short months', () => {
   assert.deepEqual([0, 1, 2, 3, 12, 25].map(i => dueDate('2026-01-31', i)), ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30', '2027-01-31', '2028-02-29']);
   assert.equal(daysUntil('2027-01-02', '2026-12-31'), 2); assert.equal(daysUntil('2026-12-30', '2026-12-31'), -1);
+});
+test('any time cycle: weeks, months or years, monthly unless chosen', () => {
+  const at = (first, n, unit) => [0, 1, 2].map(i => dueDate(first, i, { n, unit }));
+  assert.deepEqual(at('2026-11-30', 3, 'month'), ['2026-11-30', '2027-02-28', '2027-05-30']); assert.deepEqual(at('2028-02-29', 1, 'year'), ['2028-02-29', '2029-02-28', '2030-02-28']); assert.deepEqual(at('2026-12-25', 2, 'week'), ['2026-12-25', '2027-01-08', '2027-01-22']);
+  const b = buy({ every: { n: 1, unit: 'year' } }), s = state(b, []); assert.equal(standing(s, b, '2026-06-01').late, 1); assert.equal(standing(s, b, '2026-06-01').end, '2029-01-31'); assert.deepEqual(readBackup(JSON.stringify(s)), s);
+  assert.deepEqual([cycleText(cycle(buy())), cycleText({ n: 3, unit: 'month' })], ['every month', 'every 3 months']);
+  for (const every of [null, {}, { n: 0, unit: 'week' }, { n: 1.5, unit: 'month' }, { n: 61, unit: 'month' }, { n: 1, unit: 'day' }]) assert.throws(() => readBackup(JSON.stringify(state(buy({ every }), []))), JSON.stringify(every));
 });
 test('several payments make one installment, and one payment can cover several', () => {
   const s = standing(state(buy(), [pay('1', 400), pay('2', 600), pay('3', 1500)]), buy(), '2026-02-10');

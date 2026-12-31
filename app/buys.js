@@ -3,9 +3,15 @@
 // Their total fills the installments in order, so part payments and extra payments both work.
 import { localDate } from './core.js';
 
-/** The same day each month, or the last day when a month is shorter. */
-export function dueDate(first, i) {
+export const UNITS = ['week', 'month', 'year'];
+/** Missing `every` means monthly. */
+export const cycle = buy => buy.every || { n: 1, unit: 'month' };
+export const cycleText = ({ n, unit }) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`);
+/** Installment number i, counted from the first date. Keeps its day, or uses the last day when a month is shorter. */
+export function dueDate(first, i, { n, unit } = { n: 1, unit: 'month' }) {
   const [y, m, d] = first.split('-').map(Number);
+  if (unit === 'week') return localDate(new Date(y, m - 1, d + i * n * 7));
+  i *= unit === 'year' ? n * 12 : n;
   return localDate(new Date(y, m - 1 + i, Math.min(d, new Date(y, m + i, 0).getDate())));
 }
 export const daysUntil = (date, today) => Math.round((Date.parse(date) - Date.parse(today)) / 864e5);
@@ -17,7 +23,7 @@ export function standing(state, buy, today) {
   const rows = buy.amounts.map((amount, i) => {
     let got = amount;
     if (i < buy.before) earlier += amount; else { got = Math.min(pool, amount); pool -= got; }
-    const due = dueDate(buy.first, i), left = amount - got;
+    const due = dueDate(buy.first, i, cycle(buy)), left = amount - got;
     return { n: i + 1, amount, due, got, left, status: !left ? 'paid' : due < today ? 'late' : got ? 'part' : 'pending' };
   });
   const open = rows.filter(r => r.left), late = rows.filter(r => r.status === 'late');
