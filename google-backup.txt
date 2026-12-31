@@ -1,0 +1,46 @@
+// Pocket automatic backup. Runs in YOUR Google account and saves to YOUR Drive.
+// It only accepts backups that Pocket has already encrypted. It cannot read them.
+const FOLDER = 'Pocket backups';
+const KEEP_DAYS = 90;
+
+function doPost(e) {
+  const reply = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+  const lock = LockService.getScriptLock();
+  try {
+    const text = (e && e.postData && e.postData.contents) || '';
+    if (text.length > 9000000) return reply({ ok: false, error: 'Backup is too large' });
+    const d = JSON.parse(text);
+    lock.waitLock(20000);
+    const folder = getFolder();
+    if (d.pocket === 'hello') return reply({ ok: true });
+    if (d.pocket !== 'encrypted' || !d.pw || !d.data) return reply({ ok: false, error: 'Not an encrypted Pocket backup' });
+    // One file per day per phone: today's is updated, earlier days are never overwritten.
+    const device = /^[a-z0-9]{4}$/.test(d.device) ? d.device : 'main';
+    const day = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const name = 'pocket-backup-' + day + '-' + device + '.txt';
+    const same = folder.getFilesByName(name);
+    if (same.hasNext()) same.next().setContent(text); else { folder.createFile(name, text, 'text/plain'); tidy(folder); }
+    return reply({ ok: true });
+  } catch (err) {
+    return reply({ ok: false, error: String(err && err.message || err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getFolder() {
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('folder');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (gone) { /* make a new one */ } }
+  const made = DriveApp.createFolder(FOLDER);
+  props.setProperty('folder', made.getId());
+  return made;
+}
+
+// Moves backups older than 90 days to the bin, but always keeps the newest 10.
+function tidy(folder) {
+  const files = [], all = folder.getFiles();
+  while (all.hasNext()) { const f = all.next(); if (/^pocket-backup-/.test(f.getName())) files.push(f); }
+  files.sort((a, b) => b.getDateCreated() - a.getDateCreated());
+  const cutoff = Date.now() - KEEP_DAYS * 86400000;
+  files.slice(10).forEach(f => { if (f.getDateCreated().getTime() < cutoff) f.setTrashed(true); });
+}
