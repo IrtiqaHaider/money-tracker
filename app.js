@@ -1,0 +1,562 @@
+import * as core from './core.js';
+import { weave } from './cloth.js';
+import * as plan from './plan.js';
+import { insights, missedDay, LEARN_DAYS } from './insights.js';
+import { THEMES, FABRICS, readLook, surprise } from './themes.js';
+
+const KEY = 'pocket.v1';
+const $ = s => document.querySelector(s);
+const view = $('#view'), sheet = $('#sheet');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+const PATHS = {
+  home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', plus: 'M12 5v14M5 12h14',
+  accounts: 'M4 7h15a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1zm0 0l11-3v3M16 13h.01',
+  people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.5-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .8 3 2.700 3 5.500',
+  shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
+  up: 'M12 19V5M6 11l6-6 6 6',
+  gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+  in: 'M17 7L7 17M7 9v8h8', out: 'M7 17L17 7M9 7h8v8', transfer: 'M4 8h15l-3-3M20 16H5l3 3', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', close: 'M6 6l12 12M18 6L6 18',
+};
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`;
+
+const CATS = {
+  Groceries: ['#5b7a3c', 'M4 9h16l-1.500 10h-13zM8 9l3-5M16 9l-3-5'], 'Eating out': ['#b0603a', 'M7 3v18M4.500 3v4a2.500 2.500 0 005 0V3M17 21V3c-2.500 1-4 4-4 9h4'],
+  Transport: ['#4a6f9c', 'M4 16v-4l2-5h12l2 5v4zM4 12h16M7 16v3M17 16v3'], Bills: ['#96731f', 'M13 3L5 14h6l-1 7 8-11h-6z'],
+  Rent: ['#7b5f94', PATHS.home], Installments: ['#3f7a7d', 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4'],
+  Shopping: ['#a3557a', 'M6 8h12l1 12H5zM9 8V7a3 3 0 016 0v1'], Health: ['#b04e4e', 'M12 20s-8-5-8-11a4.500 4.500 0 018-2.500A4.500 4.500 0 0120 9c0 6-8 11-8 11z'],
+  Family: ['#94603f', PATHS.people], Education: ['#56699c', 'M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14'],
+  Fun: ['#a86c2e', 'M12 4l2.400 5 5.600.7-4.100 3.800 1.100 5.500-5-2.800-5 2.800 1.100-5.500L4 9.700 9.600 9z'], Fees: ['#6b675f', 'M6 18L18 6M7.500 9a1.500 1.500 0 100-3 1.500 1.500 0 000 3zM16.500 18a1.500 1.500 0 100-3 1.500 1.500 0 000 3z'],
+  Salary: ['#4a7455', 'M4 8h16v11H4zM9 8V5h6v3M4 13h16'], Freelance: ['#4a6f9c', 'M6 5h12v10H6zM3 19h18'], Business: ['#7b5f94', 'M5 20v-9M12 20V4M19 20v-6'],
+  Gift: ['#a3557a', 'M4 9h16v4H4zM6 13v7h12v-7M12 9v11M12 9c-5 0-5-5-2-5 2 0 2 5 2 5zM12 9c5 0 5-5 2-5-2 0-2 5-2 5z'],
+  Refund: ['#3f7a7d', 'M9 6l-4 4 4 4M5 10h9a5 5 0 010 10h-3'], Profit: ['#5b7a3c', 'M4 17l5-5 4 3 7-8M15 7h5v5'], Other: ['#6b675f', 'M4 4h8l8 8-8 8-8-8zM8 8h.01'],
+};
+const catOf = c => (Object.hasOwn(CATS, c) ? CATS[c] : CATS.Other);
+const catIcon = c => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${catOf(c)[1]}"/></svg>`;
+const catBadge = c => `<span class="badge tint" style="--t:${catOf(c)[0]}">${catIcon(c)}</span>`;
+// Each account colour is its own cloth.
+const COLORS = [['Indigo linen', '#45597a', 'linen'], ['Plum knit', '#6d4a60', 'knit'], ['Teal corduroy', '#3f6467', 'corduroy'], ['Brick herringbone', '#8f4d3e', 'herringbone'],
+  ['Ochre twill', '#7a5f2c', 'twill'], ['Sage knit', '#566848', 'knit'], ['Rose linen', '#8a4a58', 'linen'], ['Charcoal felt', '#4d4a48', 'felt']];
+const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; return `--c:${c};--w:var(--${t})`; };
+
+let state = core.emptyState(), broken = null;
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return;
+  try { state = core.readBackup(raw); } catch { broken = raw; }
+}
+/** Applies a change only if it was really written to storage. */
+function commit(next) {
+  try { localStorage.setItem(KEY, JSON.stringify(next)); }
+  catch { toast('Could not save: storage is full or blocked'); return false; }
+  state = next; markBackup({ ...backupInfo(), dirty: true }); render(); return true;
+}
+const BACKUP_KEY = 'pocket.backup';
+function backupInfo() { try { return JSON.parse(localStorage.getItem(BACKUP_KEY)) || {}; } catch { return {}; } }
+function markBackup(info) { try { localStorage.setItem(BACKUP_KEY, JSON.stringify(info)); } catch { /* only affects the reminder */ } }
+function backupDue() {
+  const { at, dirty } = backupInfo();
+  return dirty && (at ? Date.now() - at > 7 * 864e5 : state.txs.length >= 5);
+}
+
+const darkSetting = matchMedia('(prefers-color-scheme: dark)');
+const look = () => readLook(state.look);
+function applyLook() {
+  const { theme, fabric, mode } = look(), dark = mode === 'dark' || (mode === 'auto' && darkSetting.matches), root = document.documentElement;
+  const colours = THEMES[theme][dark ? 'dark' : 'light'];
+  root.toggleAttribute('data-dark', dark); root.setAttribute('data-ready', '');
+  for (const [k, v] of Object.entries(colours)) root.style.setProperty(`--${k}`, v);
+  root.style.setProperty('--main', THEMES[theme].main); root.style.setProperty('--fabric', `var(--${fabric})`);
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.content = colours.bg; });
+}
+function setLook(change) {
+  const backup = backupInfo();
+  if (commit({ ...state, look: { ...look(), ...change } })) markBackup(backup); // a new look isn't worth a backup reminder
+}
+darkSetting.addEventListener('change', applyLook);
+
+let tab = 'home', month = core.localDate().slice(0, 7), query = '', filter = '', personId = '';
+const money = n => esc(core.format(n, state.currency));
+const accountName = id => id === '' ? 'Outside my accounts' : state.accounts.find(a => a.id === id)?.name ?? 'Unknown';
+const person = id => state.people.find(p => p.id === id);
+const personName = id => person(id)?.name ?? 'Unknown';
+const active = () => state.accounts.filter(a => !a.archived);
+const monthName = (m, opt = { month: 'long', year: 'numeric' }) => new Date(`${m}-01T12:00`).toLocaleDateString('en-GB', opt);
+const lastMonth = () => state.txs.reduce((m, t) => (t.date.slice(0, 7) > m ? t.date.slice(0, 7) : m), core.localDate().slice(0, 7));
+
+let toastTimer;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); }
+
+const monthBar = () => `<div class="month"><button class="icon" data-act="month" data-by="-1" aria-label="Previous month">${icon('left')}</button><strong>${monthName(month)}</strong><button class="icon" data-act="month" data-by="1" aria-label="Next month" ${month >= lastMonth() ? 'disabled' : ''}>${icon('right')}</button></div>`;
+const txRow = t => {
+  const title = t.type === 'transfer' ? 'Transfer' : t.owed ? `${t.type === 'in' ? 'From' : 'For'} ${personName(t.person)}` : t.category;
+  const where = t.type === 'transfer' ? `${accountName(t.account)} → ${accountName(t.to)}` : t.account ? accountName(t.account) : 'Outside';
+  const extra = [t.person && !t.owed && personName(t.person), t.note].filter(Boolean).map(x => ` · ${esc(x)}`).join('');
+  const sign = { in: '+', out: '−', transfer: '' }[t.type];
+  const badge = t.type === 'transfer' ? `<span class="badge">${icon('transfer')}</span>` : t.owed ? face(person(t.person)) : catBadge(t.category);
+  return `<button class="row" data-act="edit-tx" data-id="${esc(t.id)}">${badge}<div><span>${esc(title)}</span><span class="soft small">${esc(where)}${extra}</span></div><span class="num ${t.type === 'in' ? 'plus' : ''}">${sign}${money(t.amount)}</span></button>`;
+};
+const face = p => `<span class="badge face" style="${cloth(state.people.indexOf(p))}" aria-hidden="true">${esc([...(p?.name || '?')][0].toUpperCase())}</span>`;
+const wallet = (a, act) => `<button class="wallet note" style="${cloth(a.color)}" data-act="${act}" data-id="${esc(a.id)}"><div><span class="name">${esc(a.name)}</span><span class="small">${esc(a.kind)}${a.last4 ? ` · ${esc(a.last4)}` : ''}</span></div><strong>${money(core.balance(state, a))}</strong></button>`;
+const GOALS = { emergency: ['Emergency fund', '#4a7455', PATHS.shield], car: ['Car', CATS.Transport[0], CATS.Transport[1]], other: ['Savings goal', CATS.Fun[0], CATS.Fun[1]] };
+const goalBadge = g => `<span class="badge tint" style="--t:${GOALS[g.kind][1]}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${GOALS[g.kind][2]}"/></svg></span>`;
+const goalRow = ({ goal: g, have }, note = '') => `<button class="cat goal" data-act="edit-goal" data-id="${esc(g.id)}">${goalBadge(g)}<div><div><span>${esc(g.name)}</span><span class="num">${Math.floor((have / g.target) * 100)}%</span></div><div class="meter save"><i style="width:${(have / g.target) * 100}%"></i></div><span class="soft small">${money(have)} of ${money(g.target)}${note}</span></div></button>`;
+const savingsAccounts = () => active().filter(a => a.kind === 'Savings');
+const greeting = () => { const h = new Date().getHours(); return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+const welcome = () => `<section class="note empty"><h2>Start with your accounts</h2><p>Add each bank account, wallet and your cash, with what's in it today.</p><button class="btn" data-act="new-account">Add an account</button></section>`;
+
+function home() {
+  const top = `<div class="head"><h1>${greeting()}</h1><button class="icon" data-act="tab" data-tab="more" aria-label="Settings: look, backup and more">${icon('gear')}</button></div>`;
+  if (!state.accounts.length) return `${top}${welcome()}`;
+  const now = core.monthTotals(state, month), net = now.in - now.out;
+  const months = [-5, -4, -3, -2, -1, 0].map(n => core.shiftMonth(month, n)).map(m => ({ m, ...core.monthTotals(state, m) }));
+  const max = Math.max(1, ...months.flatMap(x => [x.in, x.out]));
+  const bar = (n, c) => (n ? `<i class="${c}" style="height:${Math.max(2, (n / max) * 100)}%"></i>` : '<i></i>');
+  const cats = core.byCategory(state, month, 'out');
+  const recent = core.newestFirst(state.txs.filter(t => t.date.startsWith(month))).slice(0, 5);
+  const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
+  const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
+  const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
+  return `${top}${missedCard()}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
+  <section class="hero note"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span><b>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
+  <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
+  <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
+  <section class="card">${monthBar()}<div class="pair"><div><span class="soft small"><i class="key in"></i>Came in</span><b>${money(now.in)}</b></div><div><span class="soft small"><i class="key out"></i>Went out</span><b>${money(now.out)}</b></div></div>
+    <div class="net"><span>${net < 0 ? 'Overspent by' : 'Left over'}</span><strong>${money(Math.abs(net))}</strong></div>${now.in ? `<div class="meter"><i style="width:${Math.min(100, (now.out / now.in) * 100)}%"></i></div><span class="soft small">You spent ${Math.round((now.out / now.in) * 100)}% of what came in</span>` : ''}${hasSavings ? `<div class="net"><span>Moved to savings</span><strong>${money(plan.savedIn(state, month))}</strong></div>` : ''}</section>
+  ${advice ? `<section class="card"><div class="head"><h2>Saving for</h2><button class="link" data-act="tab" data-tab="goals">See plan</button></div>${advice.goals.map(g => goalRow({ goal: g.goal, have: g.now })).join('')}${advice.moves.length ? `<p class="soft small">Suggested this month: move ${money(advice.moves.reduce((n, m) => n + m.amount, 0))} to savings.</p>` : ''}</section>` : '<section class="card nudge"><div><strong>Save for something</strong><span class="soft small">An emergency fund, a car, or anything else.</span></div><button class="btn alt" data-act="tab" data-tab="goals">Plan it</button></section>'}
+  ${insightCard()}
+  ${open.length ? `<section class="card"><h2>To settle</h2>${open.map(x => personRow(x.p)).join('')}</section>` : ''}
+  ${months.some(x => x.in || x.out) ? `<section class="card"><div class="head"><h2>Six months</h2><div class="legend small soft"><span><i class="key in"></i>In</span><span><i class="key out"></i>Out</span></div></div>
+    <span class="soft small">${money(max)}</span>
+    <div class="chart">${months.map(x => `<button data-act="pick-month" data-month="${x.m}" aria-pressed="${x.m === month}" title="In ${money(x.in)}, out ${money(x.out)}" aria-label="${monthName(x.m)}: in ${money(x.in)}, out ${money(x.out)}"><div class="plot">${bar(x.in, 'in')}${bar(x.out, 'out')}</div><span>${monthName(x.m, { month: 'short' })}</span></button>`).join('')}</div>
+    <details><summary>Show as numbers</summary><table><tr><th>Month</th><th>In</th><th>Out</th></tr>${months.map(x => `<tr><th>${monthName(x.m, { month: 'short', year: '2-digit' })}</th><td class="num">${money(x.in)}</td><td class="num">${money(x.out)}</td></tr>`).join('')}</table></details></section>` : ''}
+  ${cats.length ? `<section class="card"><h2>Where it went</h2>${cats.map(c => `<div class="cat">${catBadge(c.category)}<div><div><span>${esc(c.category)}</span><span class="num">${money(c.amount)}</span></div><i style="width:${(c.amount / cats[0].amount) * 100}%"></i></div></div>`).join('')}</section>` : ''}
+  <section class="card"><div class="head"><h2>Latest</h2>${recent.length ? '<button class="link" data-act="tab" data-tab="activity">See all</button>' : ''}</div>${recent.map(txRow).join('') || `<p class="soft">Nothing recorded in ${monthName(month)}. Tap + to add something.</p>`}</section>`;
+}
+
+const dayName = d => new Date(`${d}T12:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
+function missedCard() {
+  const today = core.localDate(), d = missedDay(state, today, new Date().getHours());
+  if (!d) return '';
+  return `<section class="card missed"><strong>${d === today ? 'Nothing recorded today yet' : `Nothing recorded on ${dayName(d)}`}</strong><div class="two"><button class="btn" data-act="add-day" data-v="${d}">Add spending</button><button class="btn alt" data-act="quiet" data-v="${d}">I spent nothing</button></div></section>`;
+}
+const INSIGHTS = {
+  more: i => `<strong>${esc(i.category)}</strong> is ${money(i.now)} in the last 7 days. A usual week is ${money(i.usual)}. Getting back to usual saves ${money(i.diff)} a week.`,
+  less: i => `<strong>${esc(i.category)}</strong> is down to ${money(i.now)} in the last 7 days, from a usual ${money(i.usual)}. Nicely done.`,
+  single: i => `<strong>${esc(i.label)}</strong> on ${dayName(i.date)} cost ${money(i.amount)}. It's usually about ${money(i.usual)}.`,
+  adds: i => `<strong>${esc(i.label)}</strong> adds up: ${i.count} times in 30 days, ${money(i.amount)} in total.`,
+  weekday: i => `<strong>${['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][i.day]}</strong> are your most expensive day, about ${money(i.amount)} against ${money(i.rest)} on other days.`,
+};
+function insightCard() {
+  if (!state.txs.length) return '';
+  const r = insights(state, core.localDate());
+  if (!r.ready) return `<section class="card"><h2>Spending insights</h2><div class="meter save"><i style="width:${Math.min(100, (r.days / LEARN_DAYS) * 100)}%"></i></div><p class="soft small">Learning your habits: ${Math.min(r.days, LEARN_DAYS)} of ${LEARN_DAYS} days recorded.</p></section>`;
+  return `<section class="card tips"><h2>Spending insights</h2>${r.items.map(i => `<p>${INSIGHTS[i.type](i)}</p>`).join('') || '<p>Nothing unusual lately. Your spending looks steady.</p>'}</section>`;
+}
+function activityList() {
+  const q = query.trim().toLowerCase();
+  const txs = core.newestFirst(state.txs.filter(t => t.date.startsWith(month) && (!filter || t.account === filter || t.to === filter)
+    && (!q || [t.type === 'transfer' ? 'transfer' : t.category, t.note, t.person && personName(t.person), accountName(t.account), t.to && accountName(t.to), core.toInput(t.amount)].join(' ').toLowerCase().includes(q))));
+  if (!txs.length) return `<p class="soft">${q || filter ? 'No matches this month.' : `Nothing recorded in ${monthName(month)}.`}</p>`;
+  let day = '';
+  const spent = txs.reduce((n, t) => (t.type === 'out' ? n + t.amount : n), 0);
+  const sum = q ? `<div class="found"><span>${txs.length} found</span><strong>${money(spent)} out</strong></div>` : '';
+  return sum + txs.map(t => {
+    const head = t.date !== day ? `<div class="day">${new Date(`${t.date}T12:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}</div>` : '';
+    day = t.date; return head + txRow(t);
+  }).join('');
+}
+const activity = () => `<h1>Activity</h1>${monthBar()}<div class="filters"><input class="search" id="q" type="search" placeholder="Search this month" aria-label="Search this month" value="${esc(query)}"><label class="f">Account<select id="filter"><option value="">All accounts</option>${state.accounts.map(a => `<option value="${esc(a.id)}" ${a.id === filter ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label></div><section class="card" id="list">${activityList()}</section>`;
+
+function accounts() {
+  const row = a => `<button class="row" data-act="edit-account" data-id="${esc(a.id)}"><span class="badge">${icon('accounts')}</span><div><span>${esc(a.name)}</span><span class="soft small">${esc(a.kind)}${a.last4 ? ` · ${esc(a.last4)}` : ''}</span></div><span class="num">${money(core.balance(state, a))}</span></button>`;
+  const old = state.accounts.filter(a => a.archived);
+  return `<h1>Accounts</h1>${state.accounts.length ? `<section class="card head"><span>Total</span><strong>${money(core.totalBalance(state))}</strong></section><div class="stack">${active().map(a => wallet(a, 'edit-account')).join('') || '<p class="soft">No active accounts.</p>'}</div><button class="btn" data-act="new-account">Add an account</button>` : welcome()}
+  ${old.length ? `<br><section class="card"><h2>Archived</h2><p class="soft small">Not counted in your total.</p>${old.map(row).join('')}</section>` : ''}`;
+}
+const when = m => monthName(m, { month: 'short', year: 'numeric' });
+const TIPS = {
+  nospare: t => (t.amount ? `You usually spend ${money(t.amount)} more than comes in each month, so there's nothing safe to save yet. Bringing spending below income comes first.` : 'You usually spend everything that comes in, so there is nothing safe to save yet.'),
+  late: t => `<strong>${esc(t.goal.name)}</strong> would need ${money(t.need)} a month to be ready by ${when(t.goal.date)}. ${t.eta ? `At a comfortable pace it's ready in ${when(t.eta)}.` : 'That is out of reach at your current pace.'}`,
+  limited: t => `I kept the suggestion small. You have ${money(t.amount)} free right now, after setting aside what you owe other people.`,
+  trim: t => `${esc(t.category)} is usually about ${money(t.amount)} a month. Cutting it by a fifth would free up ${money(t.frees)}.`,
+  high: t => `${esc(t.category)} is ${money(t.amount)} above your usual month.`,
+};
+function goalsPage() {
+  const a = plan.advise(state, core.localDate()), u = a.usual, open = a.goals.some(g => g.nowLeft);
+  const card = (label, big, rest) => `<section class="hero note"><span>${label}</span>${big ? `<b>${big}</b>` : ''}${rest}</section>`;
+  const lead = !a.goals.length ? card('An emergency fund is the best place to start. It covers you if income stops or something breaks.', '', '<button class="btn" data-act="new-goal" data-v="emergency">Set up an emergency fund</button>')
+    : !u ? card('Tell me roughly what comes in and goes out each month, and I can suggest how much to save.', '', '<button class="btn" data-act="estimate">Add my usual month</button>')
+    : a.moves.length ? a.moves.map(m => card('This month, move', money(m.amount), `<span>to ${esc(accountName(m.account))}</span><button class="btn" data-act="move" data-id="${esc(m.account)}" data-v="${m.amount}">Record this transfer</button>`)).join('')
+    : !open ? card('Every goal is reached. Well done.', '', '')
+    : a.safe && !a.limited ? card("You've saved this month's amount. Nothing more to do.", '', '') : card('Nothing to move right now.', '', '<span class="small">See why below.</span>');
+  const note = g => (!g.nowLeft ? ' · Reached' : g.eta ? ` · Ready around ${when(g.eta)}` : '');
+  return `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Savings plan</h1>${lead}
+  ${a.goals.length ? `<section class="card"><h2>Goals</h2>${a.goals.length > 1 ? '<p class="soft small">Filled from the top down. Tap an arrow to move a goal up.</p>' : ''}${a.goals.map((g, i) => `<div class="ranked">${goalRow({ goal: g.goal, have: g.now }, note(g))}${i ? `<button class="icon" data-act="raise-goal" data-id="${esc(g.goal.id)}" aria-label="Move ${esc(g.goal.name)} up">${icon('up')}</button>` : ''}</div>`).join('')}</section>` : ''}
+  ${a.tips.length ? `<section class="card tips"><h2>Worth knowing</h2>${a.tips.map(t => `<p>${TIPS[t.type](t)}</p>`).join('')}</section>` : ''}
+  <button class="btn ${a.goals.length ? '' : 'alt'}" data-act="new-goal" data-v="${state.goals.some(g => g.kind === 'emergency') ? 'car' : 'other'}">Add a goal</button><br>
+  ${u ? `<section class="card"><div class="head"><h2>How this is worked out</h2>${u.months ? '' : '<button class="link" data-act="estimate">Change</button>'}</div><p class="soft small">${u.months ? `Average of your last ${u.months === 1 ? 'full month' : `${u.months} full months`}.` : 'Your own estimate, until you have recorded one full month.'}</p>
+    <table><tr><th>Usually comes in</th><td class="num">${money(u.in)}</td></tr><tr><th>Usually goes out</th><td class="num">${money(u.out)}</td></tr><tr><th>Usually left</th><td class="num">${money(a.spare)}</td></tr><tr><th>Comfortable to save</th><td class="num">${money(a.safe)}</td></tr></table>
+    <p class="soft small">A fifth of what's left is kept back for surprises. Goals are filled in the order you set.</p></section>` : ''}`;
+}
+const owes = n => (n ? (n < 0 ? 'You owe' : 'Owes you') : 'Settled');
+function personRow(p) {
+  const bal = core.personBalance(state, p);
+  const sent = core.personMonths(state, p.id).reduce((n, m) => n + m.out, p.before);
+  const plain = !bal && !p.settles;
+  return `<button class="row" data-act="person" data-id="${esc(p.id)}">${face(p)}<div><span>${esc(p.name)}</span><span class="soft small">${plain ? 'Sent in total' : owes(bal)}</span></div><span class="num">${plain ? money(sent) : bal ? money(Math.abs(bal)) : ''}</span></button>`;
+}
+const people = () => `<h1>People</h1>${state.people.length ? `<section class="card">${state.people.map(personRow).join('')}</section><button class="btn" data-act="new-person">Add a person</button>`
+  : '<section class="card empty"><h2>Keep track with people</h2><p>See what you still owe a friend, or how much you send your family each month.</p><button class="btn" data-act="new-person">Add a person</button></section>'}`;
+function personPage() {
+  const p = person(personId), bal = core.personBalance(state, p), months = core.personMonths(state, p.id);
+  const txs = core.newestFirst(state.txs.filter(t => t.person === p.id));
+  const sum = k => months.reduce((n, m) => n + m[k], k === 'out' ? p.before : 0);
+  const plain = !bal && !p.settles, cats = core.personCategories(state, p.id);
+  return `<div class="head"><button class="link" data-act="tab" data-tab="people">‹ People</button><button class="link" data-act="edit-person" data-id="${esc(p.id)}">Edit</button></div>
+  <h1>${esc(p.name)}</h1>
+  ${bal || p.settles ? `<section class="hero note" style="${cloth(state.people.indexOf(p))}"><span>${bal ? (bal < 0 ? 'You still owe' : 'They owe you') : 'All settled'}</span><b>${money(Math.abs(bal))}</b>${p.opening ? `<span class="small">Started with ${money(Math.abs(p.opening))} ${p.opening < 0 ? 'you owed' : 'owed to you'}</span>` : ''}</section>` : `<section class="hero note" style="${cloth(state.people.indexOf(p))}"><span>Sent in total</span><b>${money(sum('out'))}</b>${p.before ? `<span class="small">Includes ${money(p.before)} from before you started here</span>` : ''}</section>`}
+  ${plain && !sum('in') ? '' : `<section class="card"><div class="pair"><div><span class="soft small">Received in total</span><b>${money(sum('in'))}</b></div><div><span class="soft small">Paid in total</span><b>${money(sum('out'))}</b></div></div></section>`}
+  <button class="btn" data-act="add-for">Add a transaction</button><br>
+  ${cats.length ? `<section class="card"><h2>What it was for</h2>${cats.map(c => `<div class="cat">${catBadge(c.category)}<div><div><span>${esc(c.category)}</span><span class="num">${money(c.amount)}</span></div><i style="width:${(c.amount / cats[0].amount) * 100}%"></i></div></div>`).join('')}</section>` : ''}
+  ${months.length ? `<section class="card"><h2>By month</h2><table><tr><th>Month</th><th>Received</th><th>Paid</th></tr>${months.map(m => `<tr><th>${monthName(m.month, { month: 'short', year: 'numeric' })}</th><td class="num">${money(m.in)}</td><td class="num">${money(m.out)}</td></tr>`).join('')}</table></section>
+  <section class="card"><h2>History</h2>${txs.map(t => `<div class="day">${new Date(`${t.date}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>${txRow(t)}`).join('')}</section>` : ''}`;
+}
+const lookCard = () => {
+  const l = look(), cap = s => s[0].toUpperCase() + s.slice(1);
+  return `<section class="card"><div class="head"><h2>Look</h2><button class="link" data-act="surprise">Surprise me</button></div>
+  <span class="soft small">Colour</span><div class="looks">${Object.entries(THEMES).map(([k, t]) => `<button data-act="theme" data-v="${k}" aria-pressed="${k === l.theme}" style="--p:${t.light.bg};--c:${t.main};--w:var(--fabric)"><i></i><span>${t.label}</span></button>`).join('')}</div>
+  <span class="soft small">Fabric</span><div class="looks six">${FABRICS.map(f => `<button data-act="fabric" data-v="${f}" aria-pressed="${f === l.fabric}" style="--c:var(--main);--w:var(--${f})"><i></i><span>${cap(f)}</span></button>`).join('')}</div>
+  <span class="soft small">Brightness</span>${seg('mode', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], l.mode)}</section>`;
+};
+const more = () => `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Settings</h1>
+  ${lookCard()}
+  <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored only on this device. If you lose the phone or delete the app, it's gone unless you have a backup.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
+  <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">Pick Gmail and send it to yourself, or pick Drive. To get it back, save the file to your phone and tap Restore.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
+  <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>`;
+const damaged = () => `<h1>Pocket</h1><section class="card"><h2>Your saved data couldn't be read</h2><p class="soft">Nothing has been deleted. Save a copy, then restore your latest backup.</p><button class="btn" data-act="save-broken">Save a copy</button><button class="btn alt" data-act="restore">Restore a backup</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>`;
+
+function render(enter = false) {
+  applyLook();
+  view.className = enter ? 'enter' : '';
+  if (tab === 'person' && !person(personId)) tab = 'people';
+  if (filter && !state.accounts.some(a => a.id === filter)) filter = '';
+  view.innerHTML = broken ? damaged() : { home, activity, accounts, people, person: personPage, goals: goalsPage, more }[tab]();
+  const item = (id, label, ic) => `<button data-act="tab" data-tab="${id}" ${tab === id || (id === 'people' && tab === 'person') ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`;
+  $('#tabs').hidden = !!broken;
+  $('#tabs').innerHTML = item('home', 'Home', 'home') + item('activity', 'Activity', 'list') + `<button class="add" data-act="add" aria-label="Add a transaction">${icon('plus')}</button>` + item('accounts', 'Accounts', 'accounts') + item('people', 'People', 'people');
+}
+
+// ---- sheets ----
+let draft = null;
+const open = html => { sheet.innerHTML = html; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; };
+const title = t => `<div class="head"><h2 id="sheet-title">${t}</h2><button type="button" class="icon" data-act="close" aria-label="Close">${icon('close')}</button></div>`;
+const seg = (name, items, on) => `<div class="seg">${items.map(([v, l]) => `<button type="button" data-act="${name}" data-v="${v}" aria-pressed="${v === on}">${l}</button>`).join('')}</div>`;
+const options = (sel, not) => state.accounts.filter(a => !a.archived || a.id === sel).filter(a => a.id !== not).map(a => `<option value="${esc(a.id)}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+
+function newTx(over = {}) {
+  if (!active().length) { toast('Add an account first'); return editAccount(); }
+  startTx(over);
+  txSheet();
+}
+function startTx(over) {
+  const last = core.newestFirst(state.txs).sort((a, b) => b.created - a.created)[0];
+  const account = active().some(a => a.id === last?.account) ? last.account : active()[0].id;
+  draft = { type: 'out', amount: '', account, to: '', category: '', person: '', owed: false, date: core.localDate(), note: '', ...over };
+}
+function txSheet() {
+  const d = draft, t = d.type;
+  if (!d.account && (t === 'transfer' || !d.person)) d.account = active()[0]?.id || '';
+  if (t === 'transfer' && (!d.to || d.to === d.account)) d.to = active().find(a => a.id !== d.account)?.id || '';
+  const owed = t !== 'transfer' && d.person && d.owed;
+  const list = t === 'transfer' || owed ? [] : [...core.CATEGORIES[t]];
+  if (d.category && list.length && !list.includes(d.category)) list.push(d.category);
+  open(`<form data-form="tx" novalidate>${title(d.id ? 'Edit' : 'Add')}
+    ${seg('type', [['out', 'Went out'], ['in', 'Came in'], ['transfer', 'Transfer']], t)}
+    ${d.id ? '' : '<button type="button" class="link" data-act="paste">Fill in from a bank message</button>'}
+    <div class="amount"><span class="soft">${esc(state.currency)}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" value="${esc(d.amount)}"></div>
+    ${t !== 'transfer' && state.people.length ? `<label class="f">Person (optional)<select name="person"><option value="">No one</option>${state.people.map(p => `<option value="${esc(p.id)}" ${p.id === d.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    ${d.person ? `<label class="check"><input type="checkbox" name="owed" ${d.owed ? 'checked' : ''}><span>To be settled with ${esc(personName(d.person))}<br><span class="soft small">${d.owed ? 'Changes what you owe each other. Not counted as your income or spending.' : 'Counted as your own income or spending.'}</span></span></label>` : ''}` : ''}
+    ${list.length ? `<span class="soft small">Category</span><div class="chips">${list.map(c => `<button type="button" data-act="cat" data-v="${esc(c)}" aria-pressed="${c === d.category}" style="--t:${catOf(c)[0]}">${catIcon(c)}${esc(c)}</button>`).join('')}</div>` : ''}
+    <label class="f">${{ out: 'Paid from', in: 'Received in', transfer: 'From' }[t]}<select name="account">${options(d.account)}${t !== 'transfer' && d.person ? `<option value="" ${d.account ? '' : 'selected'}>Outside my accounts</option>` : ''}</select>${t !== 'transfer' && d.person ? '<span class="hint">For older payments, or money paid directly, choose “Outside my accounts”. Your balances stay as they are.</span>' : ''}</label>
+    ${t === 'transfer' ? `<label class="f">To<select name="to">${options(d.to, d.account)}</select></label>` : ''}
+    <label class="f">Date<input type="date" name="date" value="${esc(d.date)}"></label>
+    <label class="f">Note (optional)<input name="note" maxlength="120" autocomplete="off" value="${esc(d.note)}"></label>
+    <p class="err" role="alert"></p><button class="btn">Save</button>${d.id ? '<button type="button" class="btn danger" data-act="delete-tx">Delete</button>' : ''}</form>`);
+}
+/** The short form behind a shortcut: amount, account, save. Everything else is already known. */
+function quickSheet() {
+  const d = draft;
+  open(`<form data-form="tx" novalidate>${title(esc(d.note))}
+    <div class="amount"><span class="soft">${esc(state.currency)}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" value="${esc(d.amount)}"></div>
+    ${d.amounts.length ? `<div class="chips usual" aria-label="Recent amounts">${d.amounts.map(n => `<button type="button" data-act="amount" data-v="${core.toInput(n)}">${money(n)}</button>`).join('')}</div>` : ''}
+    <label class="f">Paid from<select name="account">${options(d.account)}</select></label>
+    <p class="err" role="alert"></p><button class="btn">Save</button><button type="button" class="btn alt" data-act="details">Change date or details</button></form>`);
+  sheet.querySelector('[name=amount]').focus();
+}
+function readDraft() {
+  const f = sheet.querySelector('form[data-form=tx]');
+  if (f) {
+    for (const n of ['amount', 'account', 'to', 'person', 'date', 'note']) if (f.elements[n]) draft[n] = f.elements[n].value;
+    if (f.elements.owed) draft.owed = f.elements.owed.checked;
+  }
+}
+const fail = (msg, hint = false) => { const p = sheet.querySelector('.err'); p.textContent = msg; p.classList.toggle('hint', hint); };
+function saveTx() {
+  readDraft();
+  const d = draft, amount = core.parseAmount(d.amount);
+  if (!amount) return fail('Enter an amount, like 1250 or 99.50.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return fail('Pick a date.');
+  if (d.type === 'transfer' && !d.to) return fail('Add a second account to transfer between.');
+  const who = d.type !== 'transfer' && d.person ? { person: d.person } : {}, owed = !!who.person && d.owed;
+  if (d.type !== 'transfer' && !owed && !d.category) return fail('Pick a category.');
+  const t = { id: d.id || uid(), type: d.type, amount, account: d.account, date: d.date, note: d.note.trim(), created: d.created || Date.now(), ...(d.type === 'transfer' ? { to: d.to } : { ...who, ...(owed ? { owed: true } : { category: d.category }) }) };
+  const txs = d.id ? state.txs.map(x => (x.id === d.id ? t : x)) : [...state.txs, t];
+  month = t.date.slice(0, 7);
+  if (commit({ ...state, txs })) { sheet.close(); toast('Saved'); }
+}
+const pasteSheet = () => open(`<form data-form="paste">${title('From a bank message')}<label class="f">Paste the SMS or notification<textarea name="msg" placeholder="PKR 2,500 debited from A/C 1234…"></textarea></label><p class="soft small">It stays on this phone. You check the details before saving.</p><p class="err" role="alert"></p><button class="btn">Read message</button></form>`);
+
+let acct = null;
+const freeColor = () => { const i = COLORS.findIndex((_, n) => !state.accounts.some(a => a.color === n)); return i < 0 ? state.accounts.length % COLORS.length : i; };
+function editAccount(id) {
+  const a = state.accounts.find(x => x.id === id);
+  const bal = a ? core.balance(state, a) : 0;
+  acct = { a, kind: a?.kind || 'Bank', bal, color: a?.color ?? freeColor() };
+  open(`<form data-form="account" novalidate>${title(a ? 'Edit account' : 'Add an account')}
+    <label class="f">Name<input name="name" maxlength="40" autocomplete="off" placeholder="e.g. HBL, Easypaisa, Savings" value="${esc(a?.name)}"></label>
+    ${seg('kind', core.ACCOUNT_KINDS.map(k => [k, k]), acct.kind)}
+    <span class="soft small">Cloth</span><div class="swatches">${COLORS.map(([n], i) => `<button type="button" data-act="color" data-v="${i}" style="${cloth(i)}" aria-label="${n}" aria-pressed="${i === acct.color}"></button>`).join('')}</div>
+    <label class="f">Balance right now (${esc(state.currency)})<input name="bal" inputmode="decimal" autocomplete="off" placeholder="0" value="${a ? core.toInput(bal) : ''}"></label>
+    <label class="check"><input type="checkbox" name="owed" ${bal < 0 ? 'checked' : ''}>I owe this amount (credit card or overdraft)</label>
+    <label class="f">Last 4 digits (optional, matches bank messages)<input name="last4" inputmode="numeric" maxlength="4" autocomplete="off" value="${esc(a?.last4)}"></label>
+    <p class="err" role="alert"></p><button class="btn">Save</button>
+    ${a ? `<button type="button" class="btn alt" data-act="archive">${a.archived ? 'Bring back' : 'Archive'}</button>${state.txs.some(t => t.account === id || t.to === id) || state.goals.some(g => g.account === id) ? '' : '<button type="button" class="btn danger" data-act="delete-account">Delete</button>'}` : ''}</form>`);
+}
+function saveAccount(form) {
+  const f = form.elements, name = f.name.value.trim(), last4 = f.last4.value.trim(), { a } = acct;
+  const typed = core.parseAmount(f.bal.value.trim() || '0');
+  if (!name) return fail('Give the account a name.');
+  if (state.accounts.some(x => x.id !== a?.id && x.name.toLowerCase() === name.toLowerCase())) return fail('You already have an account with that name.');
+  if (typed === null) return fail('Enter the balance as a number, like 25000.');
+  if (last4 && !/^\d{4}$/.test(last4)) return fail('Enter exactly 4 digits, or leave it empty.');
+  if (a && acct.kind !== 'Savings' && state.goals.some(g => g.account === a.id)) return fail('A savings goal uses this account. Change the goal first.');
+  const bal = f.owed.checked && typed ? -typed : typed;
+  // Changing the balance shifts the starting point; it never invents income or spending.
+  const next = { id: a?.id || uid(), name, kind: acct.kind, color: acct.color, last4, opening: bal - (a ? core.movement(state, a.id) : 0), archived: !!a?.archived };
+  if (commit({ ...state, accounts: a ? state.accounts.map(x => (x.id === a.id ? next : x)) : [...state.accounts, next] })) { sheet.close(); toast('Saved'); }
+}
+
+let gf = null;
+const pct = n => `${Math.round(n * 100)}%`;
+function editGoal(id, kind = 'emergency') {
+  const g = state.goals.find(x => x.id === id), k = g?.kind || kind, c = g?.calc || {}, u = plan.usual(state, core.localDate());
+  const amt = v => (v ? core.toInput(v) : '');
+  gf = { g, kind: k, v: {
+    name: g?.name ?? GOALS[k][0], date: g?.date ?? '', account: g?.account ?? savingsAccounts()[0]?.id ?? '', target: g ? core.toInput(g.target) : '',
+    per: amt(c.per ?? (u?.months ? Math.ceil(plan.essentials(u) / 1e5) * 1e5 : 0)), months: c.months ?? 6,
+    price: amt(c.price), deposit: amt(c.deposit), years: c.years ?? 5, rate: c.rate ?? '' } };
+  goalSheet();
+}
+function readGoal() { for (const el of sheet.querySelectorAll('[data-form=goal] [name]')) gf.v[el.name] = el.value; }
+/** The goal's amount and working, or an error to show. */
+function workOut() {
+  const { v, kind } = gf, num = s => (/^\d+(\.\d+)?$/.test(String(s).trim().replace(',', '.')) ? Number(String(s).trim().replace(',', '.')) : null);
+  if (kind === 'other') { const target = core.parseAmount(v.target); return target ? { target, calc: {} } : { error: 'Enter how much you need.' }; }
+  if (kind === 'emergency') {
+    const per = core.parseAmount(v.per), months = num(v.months);
+    return per && months >= 1 && months <= 36 ? { target: Math.round(per * months), calc: { per, months } } : { error: 'Enter the monthly amount, and 1 to 36 months.' };
+  }
+  const price = core.parseAmount(v.price), deposit = core.parseAmount(v.deposit), years = num(v.years), rate = String(v.rate).trim() ? num(v.rate) : undefined;
+  if (!price) return { error: 'Enter the car price.' };
+  if (!deposit || deposit > price) return { error: 'Enter a down payment that is not more than the price.' };
+  if (!(years >= 1 && years <= 10)) return { error: 'Enter 1 to 10 years.' };
+  if (rate === null || rate > 60) return { error: 'Enter the yearly markup as a number, like 15.' };
+  return { target: deposit, calc: { price, deposit, years, ...(rate === undefined ? {} : { rate }) } };
+}
+function goalOutcome() {
+  const r = workOut();
+  if (r.error) return '';
+  if (gf.kind === 'other') return '';
+  if (gf.kind === 'emergency') return `<strong>Target: ${money(r.target)}</strong>`;
+  const c = r.calc, lines = [], share = c.deposit / c.price;
+  if (share < 0.3) lines.push(`That is ${pct(share)} down. Banks were asking for at least 30% (${money(Math.ceil(c.price * 0.3))}) when last checked, in late 2025.`);
+  if (c.price - c.deposit > 3e8) lines.push('That loan is above the PKR 3,000,000 limit in force in late 2025. Check with your bank.');
+  if (c.rate === undefined) return `<strong>${pct(share)} down, ${money(c.price - c.deposit)} on installments</strong>${lines.map(l => `<p>${l}</p>`).join('')}<p>Add the markup your bank quotes to see the monthly payment.</p>`;
+  const p = plan.carPlan(c), a = plan.advise(state, core.localDate()), u = a.usual;
+  if (u) {
+    if (p.monthly <= a.safe) lines.push(`This fits. You usually have about ${money(a.spare)} left each month.`);
+    else if (p.monthly <= a.spare) lines.push(`Tight. It would use most of the ${money(a.spare)} you usually have left, with little room for surprises.`);
+    else lines.push(`Too much right now. You usually have ${money(Math.max(0, a.spare))} left each month.`);
+    const most = a.safe ? plan.carLimit(c, a.safe) : 0;
+    if (p.monthly > a.safe && most > c.deposit) lines.push(`With this down payment, a car up to about ${money(most)} would fit comfortably.`);
+  } else lines.push('Record a full month, or add your usual month in the plan, to see if you can afford this.');
+  return `<strong>${money(p.monthly)} a month for ${c.years} year${c.years === 1 ? '' : 's'}</strong><p>${money(p.markup)} in markup, ${money(p.total)} paid in total.</p>${lines.map(l => `<p>${l}</p>`).join('')}<p>Insurance, registration and fuel are extra.</p>`;
+}
+function goalSheet() {
+  const { g, kind, v } = gf, field = (n, label, extra = '') => `<label class="f">${label}<input name="${n}" inputmode="decimal" autocomplete="off" value="${esc(v[n])}" ${extra}></label>`, cur = esc(state.currency);
+  open(`<form data-form="goal" novalidate>${title(g ? 'Edit goal' : 'Add a goal')}${seg('goal-kind', [['emergency', 'Emergency'], ['car', 'Car'], ['other', 'Other']], kind)}
+    <label class="f">Name<input name="name" maxlength="40" autocomplete="off" value="${esc(v.name)}"></label>
+    ${{ emergency: `<div class="two">${field('per', `One month of costs (${cur})`)}${field('months', 'Months to cover')}</div>`,
+      car: `<div class="two">${field('price', `Car price (${cur})`)}${field('deposit', `Down payment (${cur})`)}</div><div class="two">${field('years', 'Years to pay')}${field('rate', 'Yearly markup %', 'placeholder="Ask your bank"')}</div>`,
+      other: field('target', `How much you need (${cur})`) }[kind]}
+    <div class="outcome" id="outcome" aria-live="polite">${goalOutcome()}</div>
+    <label class="f">${kind === 'car' ? 'Have the down payment by' : 'Reach it by'} (optional)<input type="month" name="date" min="${core.localDate().slice(0, 7)}" value="${esc(v.date)}"></label>
+    <label class="f">Keep it in<select name="account">${savingsAccounts().map(a => `<option value="${esc(a.id)}" ${a.id === v.account ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="" ${v.account ? '' : 'selected'}>A new savings account</option></select></label>
+    <p class="err" role="alert"></p><button class="btn">Save</button>${g ? '<button type="button" class="btn danger" data-act="delete-goal">Delete</button>' : ''}</form>`);
+}
+function saveGoal() {
+  readGoal();
+  const { g, kind, v } = gf, r = workOut(), name = v.name.trim(), date = v.date.trim();
+  if (!name) return fail('Give the goal a name.');
+  if (r.error) return fail(r.error);
+  if (date && !/^\d{4}-(0[1-9]|1[0-2])$/.test(date)) return fail('Enter the month like 2027-06, or leave it empty.');
+  let accounts = state.accounts, account = v.account;
+  if (!account) {
+    let label = name; for (let i = 2; accounts.some(a => a.name.toLowerCase() === label.toLowerCase()); i++) label = `${name} ${i}`;
+    account = uid(); accounts = [...accounts, { id: account, name: label, kind: 'Savings', last4: '', opening: 0, archived: false, color: freeColor() }];
+  }
+  const next = { id: g?.id || uid(), name, kind, target: r.target, date, account, calc: r.calc };
+  if (commit({ ...state, accounts, goals: g ? state.goals.map(x => (x.id === g.id ? next : x)) : kind === 'emergency' ? [next, ...state.goals] : [...state.goals, next] })) { sheet.close(); toast('Saved'); }
+}
+const estimateSheet = () => open(`<form data-form="estimate" novalidate>${title('Your usual month')}<p class="soft">A rough guess is fine. Once you've recorded a full month, your real numbers take over.</p>
+  <label class="f">Usually comes in (${esc(state.currency)})<input name="in" inputmode="decimal" autocomplete="off" value="${state.plan ? core.toInput(state.plan.in) : ''}"></label>
+  <label class="f">Usually goes out (${esc(state.currency)})<input name="out" inputmode="decimal" autocomplete="off" value="${state.plan ? core.toInput(state.plan.out) : ''}"></label>
+  <p class="err" role="alert"></p><button class="btn">Save</button></form>`);
+function saveEstimate(form) {
+  const i = core.parseAmount(form.elements.in.value), o = core.parseAmount(form.elements.out.value);
+  if (i === null || o === null) return fail('Enter both amounts, like 150000.');
+  if (commit({ ...state, plan: { in: i, out: o } })) { sheet.close(); toast('Saved'); }
+}
+
+let pers = null;
+function editPerson(id) {
+  const p = person(id), bal = p ? core.personBalance(state, p) : 0;
+  pers = { p, settles: p ? p.settles : true, side: bal > 0 ? 'them' : 'me' };
+  open(`<form data-form="person" novalidate>${title(p ? 'Edit person' : 'Add a person')}
+    <label class="f">Name<input name="name" maxlength="40" autocomplete="off" value="${esc(p?.name)}"></label>
+    <span class="soft small">Usually with this person</span>${seg('settles', [['yes', 'We settle up'], ['no', 'Just keep a record']], pers.settles ? 'yes' : 'no')}
+    <div id="settle-part" ${pers.settles ? '' : 'hidden'}><label class="f">Unsettled amount (${esc(state.currency)})<input name="bal" inputmode="decimal" autocomplete="off" placeholder="0" value="${bal ? core.toInput(bal) : ''}"><span class="hint">Enter what is left today. Or enter the amount you started with, then add each past payment.</span></label>
+    ${seg('side', [['me', 'I owe them'], ['them', 'They owe me']], pers.side)}</div>
+    <div id="record-part" ${pers.settles ? 'hidden' : ''}><label class="f">Already sent before today (${esc(state.currency)})<input name="before" inputmode="decimal" autocomplete="off" placeholder="0" value="${p?.before ? core.toInput(p.before) : ''}"><span class="hint">Optional. Added to the total only, not to your spending. Leave out anything you will add one by one.</span></label></div>
+    <p class="err" role="alert"></p><button class="btn">Save</button>${p && !state.txs.some(t => t.person === id) ? '<button type="button" class="btn danger" data-act="delete-person">Delete</button>' : ''}</form>`);
+}
+function savePerson(form) {
+  const f = form.elements, name = f.name.value.trim(), { p } = pers, typed = core.parseAmount(f.bal.value.trim() || '0');
+  if (!name) return fail('Enter a name.');
+  if (state.people.some(x => x.id !== p?.id && x.name.toLowerCase() === name.toLowerCase())) return fail('You already have someone with that name.');
+  if (typed === null) return fail('Enter the amount as a number, like 25000.');
+  const before = core.parseAmount(f.before.value.trim() || '0');
+  if (before === null) return fail('Enter the amount already sent as a number, like 500000.');
+  const bal = !pers.settles ? (p ? core.personBalance(state, p) : 0) : pers.side === 'me' && typed ? -typed : typed;
+  const next = { id: p?.id || uid(), name, settles: pers.settles, before: pers.settles ? p?.before || 0 : before, opening: bal - (p ? core.personMovement(state, p.id) : 0) };
+  if (commit({ ...state, people: p ? state.people.map(x => (x.id === p.id ? next : x)) : [...state.people, next] })) { sheet.close(); toast('Saved'); }
+}
+const press = b => b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+
+// ---- files ----
+async function saveFile(name, text, type) {
+  const file = new File([text], name, { type });
+  if (navigator.maxTouchPoints && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  return true;
+}
+let incoming = null;
+async function chooseBackup(file) {
+  try { incoming = core.readBackup(await file.text()); } catch (e) { return toast(e.message); }
+  open(`${title('Restore this backup?')}<p>It has ${incoming.accounts.length} accounts, ${incoming.people.length} people and ${incoming.txs.length} transactions. It will replace the ${state.accounts.length} accounts and ${state.txs.length} transactions here now.</p><button class="btn" data-act="confirm-restore">Replace my data</button><button class="btn alt" data-act="close">Cancel</button>`);
+}
+
+// ---- events ----
+/** First tap arms the button, second tap acts. */
+const armed = (b, label) => { if (b.dataset.armed) return true; b.dataset.armed = 1; b.textContent = label; return false; };
+const actions = {
+  tab: b => { tab = b.dataset.tab; if (tab === 'activity') filter = ''; render(true); scrollTo(0, 0); },
+  month: b => { month = core.shiftMonth(month, +b.dataset.by); render(true); },
+  'pick-month': b => { month = b.dataset.month; render(true); },
+  quick: b => {
+    const q = core.quickAdds(state, core.localDate())[+b.dataset.v]; if (!q || !active().length) return newTx();
+    startTx({ category: q.category, note: q.label, amounts: q.amounts, ...(active().some(a => a.id === q.account) ? { account: q.account } : {}) });
+    quickSheet();
+  },
+  'add-day': b => newTx({ date: b.dataset.v }),
+  quiet: b => { if (commit({ ...state, quiet: [...state.quiet.slice(-120), b.dataset.v] })) toast('Noted'); },
+  details: () => { readDraft(); txSheet(); },
+  amount: b => { sheet.querySelector('[name=amount]').value = b.dataset.v; },
+  add: () => newTx(), close: () => sheet.close(), paste: () => { readDraft(); pasteSheet(); },
+  type: b => { readDraft(); if (draft.type !== b.dataset.v) { draft.type = b.dataset.v; draft.category = ''; } txSheet(); },
+  cat: b => { draft.category = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
+  'edit-tx': b => { const t = state.txs.find(x => x.id === b.dataset.id); draft = { to: '', category: '', person: '', owed: false, ...t, amount: core.toInput(t.amount) }; txSheet(); },
+  'delete-tx': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, txs: state.txs.filter(t => t.id !== draft.id) })) { sheet.close(); toast('Deleted'); } },
+  'new-account': () => editAccount(), 'edit-account': b => editAccount(b.dataset.id),
+  kind: b => { acct.kind = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
+  color: b => { acct.color = +b.dataset.v; press(b); },
+  'see-account': b => { filter = b.dataset.id; query = ''; tab = 'activity'; render(true); scrollTo(0, 0); },
+  archive: () => { if (!acct.a.archived && state.goals.some(g => g.account === acct.a.id)) return fail('A savings goal uses this account. Change the goal first.'); if (commit({ ...state, accounts: state.accounts.map(a => (a.id === acct.a.id ? { ...a, archived: !a.archived } : a)) })) sheet.close(); },
+  'delete-account': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, accounts: state.accounts.filter(a => a.id !== acct.a.id) })) { sheet.close(); toast('Deleted'); } },
+  theme: b => setLook({ theme: b.dataset.v }), fabric: b => setLook({ fabric: b.dataset.v }), mode: b => setLook({ mode: b.dataset.v }),
+  surprise: () => { const l = surprise(look()); setLook(l); toast(`${THEMES[l.theme].label} ${l.fabric}`); },
+  person: b => { personId = b.dataset.id; tab = 'person'; render(true); scrollTo(0, 0); },
+  'new-goal': b => editGoal(null, b.dataset.v), 'edit-goal': b => editGoal(b.dataset.id), estimate: () => estimateSheet(),
+  'goal-kind': b => { readGoal(); if (gf.v.name.trim() === GOALS[gf.kind][0] || !gf.v.name.trim()) gf.v.name = GOALS[b.dataset.v][0]; gf.kind = b.dataset.v; goalSheet(); },
+  'raise-goal': b => { const goals = [...state.goals], i = goals.findIndex(g => g.id === b.dataset.id); if (i < 1) return; [goals[i - 1], goals[i]] = [goals[i], goals[i - 1]]; if (commit({ ...state, goals })) toast(`${goals[i - 1].name} moved up`); },
+  'delete-goal': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, goals: state.goals.filter(g => g.id !== gf.g.id) })) { sheet.close(); toast('Goal deleted. The money stays in its account.'); } },
+  move: b => { const from = active().filter(a => a.kind !== 'Savings').sort((x, y) => core.balance(state, y) - core.balance(state, x))[0]; if (!from) return toast('Add an everyday account first'); newTx({ type: 'transfer', to: b.dataset.id, account: from.id, amount: core.toInput(+b.dataset.v) }); },
+  'new-person': () => editPerson(), 'edit-person': b => editPerson(b.dataset.id),
+  'add-for': () => newTx({ person: personId, owed: person(personId).settles }),
+  settles: b => { pers.settles = b.dataset.v === 'yes'; press(b); $('#settle-part').hidden = !pers.settles; $('#record-part').hidden = pers.settles; }, side: b => { pers.side = b.dataset.v; press(b); },
+  'delete-person': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, people: state.people.filter(p => p.id !== pers.p.id) })) { sheet.close(); toast('Deleted'); } },
+  // Plain text, because share sheets accept it more widely than .json.
+  backup: async () => { const sent = state; if (await saveFile(`pocket-backup-${core.localDate()}.txt`, JSON.stringify(sent), 'text/plain')) { markBackup({ at: Date.now(), dirty: state !== sent }); render(); } },
+  csv: () => saveFile(`pocket-${core.localDate()}.csv`, '\ufeff' + core.toCSV(state), 'text/csv'),
+  'save-broken': () => saveFile('pocket-unreadable.json', broken, 'application/json'),
+  restore: () => $('#file').click(),
+  'confirm-restore': () => { broken = null; if (commit(incoming)) { markBackup({ at: Date.now(), dirty: false }); render(); sheet.close(); toast('Restored'); } },
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b); else if (e.target === sheet) sheet.close(); });
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const form = e.target;
+  if (form.dataset.form === 'tx') saveTx();
+  if (form.dataset.form === 'account') saveAccount(form);
+  if (form.dataset.form === 'goal') saveGoal();
+  if (form.dataset.form === 'estimate') saveEstimate(form);
+  if (form.dataset.form === 'person') savePerson(form);
+  if (form.dataset.form === 'paste') {
+    const text = form.elements.msg.value.trim(), r = core.parseMessage(text, state.accounts, state.people);
+    if (!r.amount) return fail("Couldn't find an amount in that message.");
+    if (r.type && r.type !== draft.type) { draft.type = r.type; draft.category = ''; }
+    draft.amount = core.toInput(r.amount); if (r.account) draft.account = r.account;
+    if (r.person && !draft.person) { draft.person = r.person; draft.owed = person(r.person).settles; }
+    txSheet(); fail('Check these details, then save.', true);
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.closest('[data-form=goal]')) { readGoal(); $('#outcome').innerHTML = goalOutcome(); }
+  if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = activityList(); } });
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'filter') { filter = t.value; $('#list').innerHTML = activityList(); }
+  if (t.id === 'file' && t.files[0]) { chooseBackup(t.files[0]); t.value = ''; }
+  if (t.id === 'currency') { const c = t.value.trim().toUpperCase(); if (/^[A-Z]{3}$/.test(c)) commit({ ...state, currency: c }); else { t.value = state.currency; toast('Use a 3-letter code, like PKR'); } }
+  if (t.name === 'person' && t.closest('[data-form=tx]')) { readDraft(); draft.owed = !!person(draft.person)?.settles; txSheet(); }
+  if (t.name === 'owed' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
+  if (t.name === 'account' && draft?.type === 'transfer' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
+});
+addEventListener('storage', e => { if (e.key === KEY) { broken = null; state = core.emptyState(); load(); render(); } });
+
+weave(); load(); render(true);
+// Coming back to the app later: refresh the date, the evening check and the current month.
+let seenMonth = core.localDate().slice(0, 7);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || sheet.open) return;
+  const now = core.localDate().slice(0, 7);
+  if (month === seenMonth) month = now;
+  seenMonth = now; render();
+});
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
