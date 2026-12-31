@@ -1,5 +1,5 @@
-// End-to-end check in headless Chrome at iPhone size. Usage: node test/browser.mjs <folder> [--shots] [--icons] [--lock | --update | --buys]
-// Every check runs either way; --shots also saves screenshots to the folder, which takes much longer.
+// End-to-end check in headless Chrome at iPhone size. Usage: node test/browser.mjs <folder> [--shots or --shots=30,31] [--icons] [--lock | --update | --buys]
+// Every check runs either way; --shots also saves screenshots to the folder, which takes much longer. Name a few by number to save only those.
 import { spawn } from 'node:child_process';
 import { cp, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -29,8 +29,8 @@ try {
   const js = async expression => { const r = await cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description); return r.result.value; };
   const until = async (e, what = e) => { for (let i = 0; i < 100; i++) { if (await js(e).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } throw new Error('Never happened: ' + what); };
   const size = (width, height, k = 1) => cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: k, mobile: k > 1 });
-  const pictures = process.argv.includes("--shots");
-  const shot = async (file, full) => { if (!pictures && !(file instanceof URL)) return; await new Promise(r => setTimeout(r, 300)); await writeFile(file, Buffer.from((await cmd('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!full })).data, 'base64')); };
+  const wanted = process.argv.find(a => a.startsWith("--shots"))?.slice(8).split(","), pictures = f => wanted && (!wanted[0] || wanted.includes(path.basename(f).split("-")[0]));
+  const shot = async (file, full) => { if (!(file instanceof URL) && !pictures(file)) return; await new Promise(r => setTimeout(r, 300)); await writeFile(file, Buffer.from((await cmd('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!full })).data, 'base64')); };
   await cmd('Page.enable'); await cmd('Runtime.enable');
   if (icons) for (const n of [180, 512]) {
     await size(n, n);
@@ -158,6 +158,14 @@ try {
   await click('[data-tab=more]'); await click('[data-act=surprise]'); assert.notEqual((await saved()).look.theme, 'rose'); await go('moss', 'herringbone', 'auto');
 
   await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
+  // One tap hides amounts on every page, it is remembered, and sheets still work.
+  await click('[data-tab=home]'); const seen = /PKR\s*[−-]?\d/; assert.match(await text(), seen); const dataBefore = JSON.stringify(await saved()); await shot(path.join(shots, '30-shown.png')); await click('[data-act=hide]'); await nav();
+  await js(`document.querySelectorAll('details').forEach(d=>d.open=true)`); assert.doesNotMatch(await js(`document.querySelector('#view').innerHTML`), seen); assert.match(await text(), /PKR ••••/); await shot(path.join(shots, '31-hidden.png'));
+  for (const go of ['activity', 'accounts', 'people']) { await click(`[data-tab=${go}]`); assert.match(await text(), /PKR ••••/, go); assert.doesNotMatch(await js(`document.querySelector('#view').innerHTML`), seen, go); }
+  await click('[data-act=person]'); assert.doesNotMatch(await text(), seen); await click('[data-tab=home]'); await click('[data-tab=goals]'); assert.match(await text(), /PKR ••••/); assert.doesNotMatch(await text(), seen);
+  await click('[data-tab=activity]'); await js(`(()=>{const q=document.querySelector('#q');q.value='a';q.dispatchEvent(new Event('input',{bubbles:true}))})()`); assert.doesNotMatch(await text(), seen); await js(`(()=>{const q=document.querySelector('#q');q.value='';q.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await click('[data-tab=accounts]'); await click('[data-act=edit-account]'); assert.match(await js(`document.querySelector('#sheet [name=bal]').value`), /^\d/); await click('[data-act=close]'); await closed();
+  await click('[data-tab=home]'); await click('.hero b'); assert.match(await text(), seen); assert.equal(JSON.stringify(await saved()), dataBefore);
   await click('[data-tab=home]'); await click('[data-act=backup]'); await click('[data-act=backup-open]'); await until(`!/Time for a backup/.test(document.querySelector('#view').innerText)`);
   await click('[data-tab=more]');
 

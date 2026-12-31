@@ -19,6 +19,8 @@ const PATHS = {
   people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM3 20c0-4 2.5-6 6-6s6 2 6 6M16 4.500a3.500 3.500 0 010 6M18 14.500c2 .8 3 2.700 3 5.500',
   shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
   up: 'M12 19V5M6 11l6-6 6 6',
+  eye: 'M3 12c2.500-4.500 5.500-6.500 9-6.500s6.500 2 9 6.500c-2.500 4.500-5.500 6.500-9 6.500S5.500 16.500 3 12zM12 14.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z',
+  eyeOff: 'M3 12c2.500-4.500 5.500-6.500 9-6.500s6.500 2 9 6.500c-2.500 4.500-5.500 6.500-9 6.500S5.500 16.500 3 12zM12 14.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM5 4l14 16',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   in: 'M17 7L7 17M7 9v8h8', out: 'M7 17L17 7M9 7h8v8', transfer: 'M4 8h15l-3-3M20 16H5l3 3', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', close: 'M6 6l12 12M18 6L6 18',
 };
@@ -45,8 +47,8 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 21; // keep in step with CACHE in sw.js
-const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
+const VERSION = 22; // keep in step with CACHE in sw.js
+const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries', HIDE_KEY = 'pocket.hide';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
 const locked = () => !!vault && !vkey;
@@ -104,7 +106,12 @@ function setLook(change) {
 darkSetting.addEventListener('change', applyLook);
 
 let tab = 'home', month = core.localDate().slice(0, 7), query = '', filter = '', personId = '', buyId = '';
-const money = n => esc(core.format(n, state.currency));
+// Hiding covers every page. Sheets still show amounts, because you opened that one thing to read or change it.
+let veil = false;
+const hidden = () => localStorage.getItem(HIDE_KEY) === '1';
+const veiled = draw => { veil = hidden(); try { return draw(); } finally { veil = false; } };
+const money = n => esc(veil ? `${state.currency} ••••` : core.format(n, state.currency));
+const hideButton = () => `<button class="icon" data-act="hide" aria-label="${hidden() ? 'Show' : 'Hide'} amounts">${icon(hidden() ? 'eyeOff' : 'eye')}</button>`;
 const accountName = id => id === '' ? 'Outside my accounts' : state.accounts.find(a => a.id === id)?.name ?? 'Unknown';
 const person = id => state.people.find(p => p.id === id);
 const personName = id => person(id)?.name ?? 'Unknown';
@@ -147,7 +154,7 @@ function home() {
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
   const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
   return `${top}${updateCard()}${dueCards()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
-  <section class="hero note"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span><b>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
+  <section class="hero note"><div class="head"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span>${hideButton()}</div><b${hidden() ? ' data-act="hide"' : ''}>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
   <section class="card">${monthBar()}<div class="pair"><div><span class="soft small"><i class="key in"></i>Came in</span><b>${money(now.in)}</b></div><div><span class="soft small"><i class="key out"></i>Went out</span><b>${money(now.out)}</b></div></div>
@@ -321,7 +328,7 @@ function render(enter = false) {
   if (tab === 'person' && !person(personId)) tab = 'people';
   if (tab === 'buy' && !buyOf(buyId)) tab = 'buys';
   if (filter && !state.accounts.some(a => a.id === filter)) filter = '';
-  view.innerHTML = broken ? damaged() : { home, activity, accounts, people, person: personPage, goals: goalsPage, buys: buysPage, buy: buyPage, more }[tab]();
+  view.innerHTML = broken ? damaged() : veiled({ home, activity, accounts, people, person: personPage, goals: goalsPage, buys: buysPage, buy: buyPage, more }[tab]);
   const item = (id, label, ic) => `<button data-act="tab" data-tab="${id}" ${tab === id || (id === 'people' && tab === 'person') ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`;
   $('#tabs').hidden = !!broken;
   $('#tabs').innerHTML = item('home', 'Home', 'home') + item('activity', 'Activity', 'list') + `<button class="add" data-act="add" aria-label="Add a transaction">${icon('plus')}</button>` + item('accounts', 'Accounts', 'accounts') + item('people', 'People', 'people');
@@ -865,6 +872,7 @@ const actions = {
   cat: b => { draft.category = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
   buy: b => { buyId = b.dataset.id; tab = 'buy'; render(true); scrollTo(0, 0); },
   'new-buy': () => editBuy(), 'edit-buy': b => editBuy(b.dataset.id), 'pay-buy': b => payBuy(b.dataset.id), 'edit-part': b => editPart(+b.dataset.v),
+  hide: () => { localStorage.setItem(HIDE_KEY, hidden() ? '0' : '1'); render(); $('.hero [data-act=hide]')?.focus({ preventScroll: true }); },
   'edit-other': b => editOther(b.dataset.id), another: () => { readDraft(); saveOther(true); },
   'delete-other': b => { if (armed(b, 'Tap again to delete') && setOthers(draft.buy, buyOf(draft.buy).others.filter(o => o.id !== draft.other))) { sheet.close(); toast('Deleted'); } },
   later: b => { pf.later = b.dataset.v === 'yes'; press(b); },
@@ -919,7 +927,7 @@ document.addEventListener('submit', e => {
   if (f === 'unlock') once(async () => { faceAsk?.abort(); const r = await tryPassword(form.elements.password.value); if (r.key) await unlock(r.key); else { form.elements.password.value = ''; lockError(r.error); } });
   if (f === 'check') once(async () => { const r = await tryPassword(form.elements.password.value); if (r.key) await passed(r.key); else fail(r.error); });
   if (f === 'new-password') once(async () => { const p = newPassword(form); if (!p) return; const key = vkey; await updateVault(v => V.setPassword(v, key, p)); markBackup({ ...backupInfo(), dirty: true }); sheet.close(); toast('Password changed. Make a new backup.'); });
-  if (f === 'erase') { if (form.elements.word.value.trim().toUpperCase() !== 'ERASE') return fail('Type ERASE to continue.'); for (const k of [KEY, VAULT_KEY, BACKUP_KEY, TRIES_KEY, LOOK_KEY]) localStorage.removeItem(k); location.reload(); }
+  if (f === 'erase') { if (form.elements.word.value.trim().toUpperCase() !== 'ERASE') return fail('Type ERASE to continue.'); for (const k of [KEY, VAULT_KEY, BACKUP_KEY, TRIES_KEY, LOOK_KEY, HIDE_KEY]) localStorage.removeItem(k); location.reload(); }
   if (form.dataset.form === 'tx') saveTx();
   if (form.dataset.form === 'account') saveAccount(form);
   if (form.dataset.form === 'goal') saveGoal();
@@ -939,10 +947,10 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => {
   if (e.target.closest('[data-form=goal]')) { readGoal(); $('#outcome').innerHTML = goalOutcome(); }
   if (e.target.closest('[data-form=buy]')) buyOutcome();
-  if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = activityList(); } });
+  if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = veiled(activityList); } });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'filter') { filter = t.value; $('#list').innerHTML = activityList(); }
+  if (t.id === 'filter') { filter = t.value; $('#list').innerHTML = veiled(activityList); }
   if (t.id === 'file' && t.files[0]) { chooseBackup(t.files[0]); t.value = ''; }
   if (t.id === 'currency') { const c = t.value.trim().toUpperCase(); if (/^[A-Z]{3}$/.test(c)) commit({ ...state, currency: c }); else { t.value = state.currency; toast('Use a 3-letter code, like PKR'); } }
   if (t.name === 'person' && t.closest('[data-form=tx]')) { readDraft(); draft.owed = !!person(draft.person)?.settles; txSheet(); }
