@@ -21,6 +21,7 @@ const PATHS = {
   up: 'M12 19V5M6 11l6-6 6 6',
   eye: 'M3 12c2.500-4.500 5.500-6.500 9-6.500s6.500 2 9 6.500c-2.500 4.500-5.500 6.500-9 6.500S5.500 16.500 3 12zM12 14.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z',
   eyeOff: 'M3 12c2.500-4.500 5.500-6.500 9-6.500s6.500 2 9 6.500c-2.500 4.500-5.500 6.500-9 6.500S5.500 16.500 3 12zM12 14.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM5 4l14 16',
+  flip: 'M4 12a8 8 0 0114-5.300L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.300L4 15M4 20v-5h5',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   in: 'M17 7L7 17M7 9v8h8', out: 'M7 17L17 7M9 7h8v8', transfer: 'M4 8h15l-3-3M20 16H5l3 3', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', close: 'M6 6l12 12M18 6L6 18',
 };
@@ -47,7 +48,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 24; // keep in step with CACHE in sw.js
+const VERSION = 25; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries', HIDE_KEY = 'pocket.hide';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -152,9 +153,8 @@ function home() {
   const recent = core.newestFirst(state.txs.filter(t => t.date.startsWith(month))).slice(0, 5);
   const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
-  const owedNote = sp.owed ? `<span class="small">${money(sp.spend)} in your ${hasSavings ? 'everyday ' : ''}accounts, minus ${money(sp.owed)} you owe others</span>` : '';
   return `${top}${updateCard()}${dueCards()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
-  <section class="hero note"><div class="head"><span>${hasSavings || sp.owed ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span>${hideButton()}</div><b${hidden() ? ' data-act="hide"' : ''}>${money(sp.free)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>All yours<strong>${money(sp.free + sp.saved)}</strong></span></div>` : ''}</section>
+  ${mainCard(sp, hasSavings)}
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
   <section class="card">${monthBar()}<div class="pair"><div><span class="soft small"><i class="key in"></i>Came in</span><b>${money(now.in)}</b></div><div><span class="soft small"><i class="key out"></i>Went out</span><b>${money(now.out)}</b></div></div>
@@ -171,6 +171,25 @@ function home() {
   <section class="card"><div class="head"><h2>Latest</h2>${recent.length ? '<button class="link" data-act="tab" data-tab="activity">See all</button>' : ''}</div>${recent.map(txRow).join('') || `<p class="soft">Nothing recorded in ${monthName(month)}. Tap + to add something.</p>`}</section>`;
 }
 
+/** The main card: one number on the front, how it adds up on the back. */
+let flipped = false;
+function mainCard(sp, hasSavings) {
+  const more = hasSavings || sp.owed, label = more ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`;
+  const front = `<div class="head"><span>${label}</span>${hideButton()}</div><b${hidden() ? ' data-act="hide"' : ''}>${money(sp.free)}</b>`;
+  if (!more) return `<section class="hero note">${front}</section>`;
+  const line = (name, amount, sum) => `<div class="line${sum ? ' sum' : ''}"><span>${name}</span><strong>${amount}</strong></div>`;
+  return `<section class="flip ${flipped ? 'on' : ''}" data-act="flip"><div class="turn">
+    <div class="hero note side" ${flipped ? 'inert' : ''}>${front}<button class="turner" data-act="flip">${icon('flip')}See details</button></div>
+    <div class="hero note side back" ${flipped ? '' : 'inert'}><div class="head"><span>How it adds up</span><button class="turner" data-act="flip">${icon('flip')}Back</button></div>
+      ${line(hasSavings ? 'In everyday accounts' : 'In your accounts', money(sp.spend))}${sp.owed ? line('You owe others', `−${money(sp.owed)}`) : ''}${sp.owed ? line('Available to spend', money(sp.free), true) : ''}${hasSavings ? line('Saved', `+${money(sp.saved)}`) + line('All yours', money(sp.free + sp.saved), true) : ''}</div>
+  </div></section>`;
+}
+function flipCard(b) {
+  const card = b.closest('.flip'), keys = b.matches(':focus-visible');
+  flipped = !flipped; card.classList.toggle('on', flipped);
+  card.querySelectorAll('.side').forEach((s, i) => { s.inert = (i === 1) !== flipped; });
+  if (keys) setTimeout(() => card.querySelector('.side:not([inert]) .turner')?.focus(), 350); // once that side is visible
+}
 const dayName = d => new Date(`${d}T12:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' });
 function missedCard() {
   const today = core.localDate(), d = missedDay(state, today, new Date().getHours());
@@ -855,7 +874,8 @@ function confirmRestore() {
 /** First tap arms the button, second tap acts. */
 const armed = (b, label) => { if (b.dataset.armed) return true; b.dataset.armed = 1; b.textContent = label; return false; };
 const actions = {
-  tab: b => { tab = b.dataset.tab; if (tab === 'activity') filter = ''; render(true); scrollTo(0, 0); },
+  flip: b => flipCard(b),
+  tab: b => { tab = b.dataset.tab; flipped = false; if (tab === 'activity') filter = ''; render(true); scrollTo(0, 0); },
   month: b => { month = core.shiftMonth(month, +b.dataset.by); render(true); },
   'pick-month': b => { month = b.dataset.month; render(true); },
   quick: b => {
