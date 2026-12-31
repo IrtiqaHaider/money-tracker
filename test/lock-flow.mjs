@@ -13,6 +13,10 @@ export default async function lockFlow({ on, cmd, js, until, nav, click, set, su
   const reopen = async () => { await js('window.old=1'); await cmd('Page.navigate', { url: await js('location.href') }); await until(`!window.old && !!document.querySelector('#view > *')`); };
   const unlockForm = async p => { await js(`document.querySelector('[data-form=unlock] [name=password]').value=${JSON.stringify(p)}`); await js(`document.querySelector('[data-form=unlock]').requestSubmit()`); };
   const isLocked = `/Pocket is locked/.test(document.body.innerText)`, isOpen = `/Available|Total across/.test(document.body.innerText)`;
+  const away = `document.documentElement.hasAttribute('data-away')`;
+  const leave = () => js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`);
+  const comeBack = () => js(`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))`);
+  const back = async () => { await until(isLocked.replace('innerText', 'textContent')); await comeBack(); await js('new Promise(r=>setTimeout(r,300))'); if (await js(isLocked)) await click('[data-act=unlock-face]'); await until(`!${away} && ${isOpen}`); };
   const everything = () => js(`JSON.stringify({...localStorage})`);
   const settings = async () => { await click('[data-tab=home]'); await click('[data-tab=more]'); };
 
@@ -39,8 +43,16 @@ export default async function lockFlow({ on, cmd, js, until, nav, click, set, su
 
   // Leaving the app hides it straight away and locks it.
   await settings(); await click('[data-act=after][data-v="0"]'); await until(`document.querySelector('[data-act=after][data-v="0"]').getAttribute('aria-pressed')==='true'`);
-  await js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`); assert.ok(await js(`document.documentElement.hasAttribute('data-away')`)); await until(isLocked.replace('innerText', 'textContent'));
-  await js(`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));document.documentElement.removeAttribute('data-away')`); await click('[data-act=unlock-face]'); await until(isOpen);
+  await leave(); assert.ok(await js(away)); await until(isLocked.replace('innerText', 'textContent'));
+  // Coming back always shows the lock screen, never just the cover (innerText skips anything hidden).
+  await face(false); await comeBack(); await until(`!${away} && ${isLocked}`); assert.ok(await js(`document.querySelector('[data-act=unlock-face]').checkVisibility({visibilityProperty:true})`)); await shot('35-back.png');
+  await unlockForm(PW); await until(isOpen);
+  await face(true); await js('new Promise(r=>setTimeout(r,3100))'); await leave(); await back(); // Face ID asks by itself
+  // Away longer than the chosen time.
+  await settings(); await click('[data-act=after][data-v="60"]'); await until(`document.querySelector('[data-act=after][data-v="60"]').getAttribute('aria-pressed')==='true'`);
+  await leave(); await comeBack(); await until(`!${away} && !(${isLocked})`); await face(false); await leave(); await js('window.realNow=Date.now;Date.now=()=>realNow.call(Date)+120000'); await comeBack(); await until(`!${away} && ${isLocked}`);
+  await js('Date.now=realNow'); await face(true); await click('[data-act=unlock-face]'); await until(isOpen);
+  await settings(); await click('[data-act=after][data-v="0"]'); await until(`document.querySelector('[data-act=after][data-v="0"]').getAttribute('aria-pressed')==='true'`);
 
   // The backup file is encrypted and has no Face ID part.
   await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile }); await settings(); await click('[data-act=backup]');
@@ -52,8 +64,6 @@ export default async function lockFlow({ on, cmd, js, until, nav, click, set, su
   on['Fetch.requestPaused'] = p => { got.push(p.request.postData || ''); if (google === 'down') return cmd('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' });
     cmd('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Access-Control-Allow-Origin', value: '*' }], body: Buffer.from(google === 'ok' ? '{"ok":true}' : '<html>Sign in</html>').toString('base64') }); };
   await cmd('Fetch.enable', { patterns: [{ urlPattern: 'https://script.google.com/*' }] });
-  const leave = () => js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden`);
-  const back = async () => { await until(isLocked.replace('innerText', 'textContent')); await js(`document.documentElement.removeAttribute('data-away')`); await click('[data-act=unlock-face]'); await until(isOpen); };
   await settings(); await click('[data-act=cloud-setup]'); await shot('33-google.png'); await set('url', 'https://evil.example/exec'); await submit(); await until(`/should start with/.test(document.querySelector('.err').textContent)`); assert.equal(got.length, 0);
   google = 'login'; await set('url', 'https://script.google.com/macros/s/AKfycbTEST_-1234567890abcdef/exec'); await submit(); await until(`/set to Anyone/.test(document.querySelector('.err').textContent)`);
   google = 'ok'; await submit(); await closed(); assert.match(got.at(-1), /"pocket":"encrypted".*"device":"[a-z0-9]{4}"/); assert.doesNotMatch(got.join(), /Secret|55555|face|maple/); assert.match(await text(), /On\. Last saved/); await shot('34-google-on.png');

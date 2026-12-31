@@ -1,11 +1,13 @@
 // End-to-end check in headless Chrome at iPhone size. Usage: node test/browser.mjs <screenshot folder> [--icons]
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const shots = path.resolve(process.argv[2]), icons = process.argv.includes('--icons');
 process.env.PORT = '0';
+const copy = process.argv.includes('--update') ? await mkdtemp(path.join(os.tmpdir(), 'pocket-app-')) : null;
+if (copy) { await cp(new URL('../app/', import.meta.url), copy, { recursive: true }); process.env.APP_DIR = copy; }
 const { server } = await import('../serve.mjs');
 if (!server.listening) await new Promise(r => server.once('listening', r));
 const url = `http://localhost:${server.address().port}/`;
@@ -43,6 +45,7 @@ try {
   const saved = () => js(`JSON.parse(localStorage.getItem('pocket.v1'))`);
   const pick = name => js(`[...document.querySelectorAll('#sheet [name=account] option')].find(o=>o.text===${JSON.stringify(name)}).value`);
   main: {
+  if (copy) { await (await import('./update-flow.mjs')).default({ copy, cmd, js, until, nav, click, set, submit, closed, text, errors, shot: n => shot(path.join(shots, n)) }); break main; }
   if (process.argv.includes('--lock')) { await (await import('./lock-flow.mjs')).default({ on, cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot: n => shot(path.join(shots, n)) }); break main; }
   await nav(); await shot(path.join(shots, '1-welcome.png'));
 
@@ -171,4 +174,5 @@ try {
 clearTimeout(guard); server.close();
 await new Promise(r => (chrome.exitCode !== null || chrome.signalCode ? r() : chrome.once('exit', r)));
 await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+if (copy) await rm(copy, { recursive: true, force: true }).catch(() => {});
 process.exit();
