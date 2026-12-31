@@ -1,6 +1,7 @@
 import * as core from './core.js';
 import { weave } from './cloth.js';
 import * as plan from './plan.js';
+import * as V from './vault.js';
 import { insights, missedDay, LEARN_DAYS } from './insights.js';
 import { THEMES, FABRICS, readLook, surprise } from './themes.js';
 
@@ -40,14 +41,36 @@ const COLORS = [['Indigo linen', '#45597a', 'linen'], ['Plum knit', '#6d4a60', '
   ['Ochre twill', '#7a5f2c', 'twill'], ['Sage knit', '#566848', 'knit'], ['Rose linen', '#8a4a58', 'linen'], ['Charcoal felt', '#4d4a48', 'felt']];
 const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; return `--c:${c};--w:var(--${t})`; };
 
+if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
+
+const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
 let state = core.emptyState(), broken = null;
+let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
+const locked = () => !!vault && !vkey;
+const stored = (k, otherwise) => { try { return JSON.parse(localStorage.getItem(k)) ?? otherwise; } catch { return otherwise; } };
+
+/** Every change to the encrypted copy goes through one queue, so saves can never overtake each other. */
+let saving = Promise.resolve();
+function updateVault(change) {
+  const job = saving.then(async () => { const next = await change(vault); localStorage.setItem(VAULT_KEY, JSON.stringify(next)); vault = next; });
+  saving = job.catch(() => {});
+  return job;
+}
 function load() {
+  const sealed = localStorage.getItem(VAULT_KEY);
+  if (sealed) { try { vault = V.parseVault(sealed); } catch { broken = sealed; } return; }
   const raw = localStorage.getItem(KEY);
   if (!raw) return;
   try { state = core.readBackup(raw); } catch { broken = raw; }
 }
 /** Applies a change only if it was really written to storage. */
 function commit(next) {
+  if (locked()) return false;
+  if (vault) {
+    const key = vkey, text = JSON.stringify(next);
+    updateVault(v => V.saveData(v, key, text)).catch(() => toast('Could not save: storage is full or blocked'));
+    state = next; markBackup({ ...backupInfo(), dirty: true }); render(); return true;
+  }
   try { localStorage.setItem(KEY, JSON.stringify(next)); }
   catch { toast('Could not save: storage is full or blocked'); return false; }
   state = next; markBackup({ ...backupInfo(), dirty: true }); render(); return true;
@@ -61,9 +84,10 @@ function backupDue() {
 }
 
 const darkSetting = matchMedia('(prefers-color-scheme: dark)');
-const look = () => readLook(state.look);
+const look = () => readLook(locked() ? stored(LOOK_KEY, null) : state.look); // only the theme is kept readable, for the lock screen
 function applyLook() {
   const { theme, fabric, mode } = look(), dark = mode === 'dark' || (mode === 'auto' && darkSetting.matches), root = document.documentElement;
+  if (!locked()) try { localStorage.setItem(LOOK_KEY, JSON.stringify(look())); } catch { /* cosmetic */ }
   const colours = THEMES[theme][dark ? 'dark' : 'light'];
   root.toggleAttribute('data-dark', dark); root.setAttribute('data-ready', '');
   for (const [k, v] of Object.entries(colours)) root.style.setProperty(`--${k}`, v);
@@ -118,7 +142,7 @@ function home() {
   const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
   const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
-  return `${top}${missedCard()}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
+  return `${top}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
   <section class="hero note"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span><b>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
@@ -231,14 +255,26 @@ const lookCard = () => {
   <span class="soft small">Brightness</span>${seg('mode', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], l.mode)}</section>`;
 };
 const more = () => `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Settings</h1>
+  ${lockCard()}
   ${lookCard()}
   <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored only on this device. If you lose the phone or delete the app, it's gone unless you have a backup.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
-  <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">Pick Gmail and send it to yourself, or pick Drive. To get it back, save the file to your phone and tap Restore.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
+  <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">${vault ? 'Backups are encrypted. You need your Pocket password to open one.' : 'Backups are readable by anyone who has the file, until you turn on the privacy lock.'} Pick Gmail and send it to yourself, or pick Drive.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
   <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>`;
+const lockCard = () => (!vault
+  ? '<section class="card"><h2>Privacy lock</h2><p class="soft small">Encrypts everything on this phone and in your backups. Opens with Face ID or your password.</p><button class="btn" data-act="lock-setup">Turn on the lock</button></section>'
+  : `<section class="card"><div class="head"><h2>Privacy lock is on</h2><button class="link" data-act="lock-now">Lock now</button></div>
+    <span class="soft small">Lock after leaving the app</span>${seg('after', [['0', 'At once'], ['60', '1 minute'], ['300', '5 minutes']], String(vault.after))}
+    ${vault.face ? '<button class="btn alt" data-act="face-off">Stop using Face ID</button>' : '<button class="btn" data-act="face-on">Use Face ID</button>'}
+    <button class="btn alt" data-act="change-password">Change password</button><button class="btn danger" data-act="lock-off">Turn off the lock</button></section>`);
+const lockScreen = () => `<section class="note empty lock"><h2>Pocket is locked</h2>
+  ${vault.face ? '<button class="btn" data-act="unlock-face">Unlock with Face ID</button>' : ''}
+  <form data-form="unlock"><input name="username" autocomplete="username" value="Pocket" hidden><label class="f">Password<input name="password" type="password" autocomplete="current-password" required></label><p id="lock-err" role="alert"></p><button class="btn">Unlock</button></form>
+  <button class="link" data-act="cannot-unlock">I can't unlock</button></section>`;
 const damaged = () => `<h1>Pocket</h1><section class="card"><h2>Your saved data couldn't be read</h2><p class="soft">Nothing has been deleted. Save a copy, then restore your latest backup.</p><button class="btn" data-act="save-broken">Save a copy</button><button class="btn alt" data-act="restore">Restore a backup</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>`;
 
 function render(enter = false) {
   applyLook();
+  if (locked() && !broken) { view.className = ''; view.innerHTML = lockScreen(); $('#tabs').hidden = true; $('#tabs').innerHTML = ''; return; }
   view.className = enter ? 'enter' : '';
   if (tab === 'person' && !person(personId)) tab = 'people';
   if (filter && !state.accounts.some(a => a.id === filter)) filter = '';
@@ -465,9 +501,134 @@ async function saveFile(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   return true;
 }
-let incoming = null;
+let incoming = null, sealedFile = null, filePassword = null;
 async function chooseBackup(file) {
-  try { incoming = core.readBackup(await file.text()); } catch (e) { return toast(e.message); }
+  filePassword = null;
+  try {
+    const text = await file.text();
+    sealedFile = V.parseBackup(text);
+    if (sealedFile) return open(`<form data-form="open-backup">${title('This backup is encrypted')}<label class="f">Pocket password when it was made<input name="password" type="password" autocomplete="current-password"></label><p class="err" role="alert"></p><button class="btn">Open backup</button></form>`);
+    incoming = core.readBackup(text);
+  } catch (e) { return toast(e.message); }
+  confirmRestore();
+}
+async function openBackup(form) {
+  const password = form.elements.password.value, key = await V.unlockWithPassword(sealedFile, password);
+  if (!key) return fail("That password doesn't open this backup.");
+  try { incoming = core.readBackup(await V.readData(sealedFile, key)); } catch { return fail('That backup is damaged.'); }
+  filePassword = password; confirmRestore();
+}
+async function restoreNow() {
+  if (broken) { localStorage.removeItem(VAULT_KEY); vault = null; vkey = null; broken = null; }
+  const password = filePassword, next = incoming; filePassword = null; incoming = null; sealedFile = null;
+  if (password && !vault) await startLock(password, next); // a protected backup stays protected on a new phone
+  else if (!commit(next)) return;
+  markBackup({ at: Date.now(), dirty: false }); render();
+  if (password && !vault?.face && await V.faceAvailable()) faceSheet(); else sheet.close();
+  toast('Restored');
+}
+
+// ---- privacy lock ----
+let working = false;
+/** Encryption takes a moment, so ignore repeat taps until it finishes. */
+async function once(job) { if (working) return; working = true; try { await job(); } catch (e) { console.error(e); toast('Something went wrong. Nothing was changed.'); } finally { working = false; } }
+
+async function startLock(password, data) {
+  const made = await V.createVault(password, JSON.stringify(data));
+  localStorage.setItem(VAULT_KEY, JSON.stringify(made.vault)); // the encrypted copy is checked and saved before the readable one goes
+  localStorage.removeItem(KEY); vault = made.vault; vkey = made.key; state = data;
+}
+const passwordFields = `<input name="username" autocomplete="username" value="Pocket" hidden><label class="f">New password (at least 10 characters)<input name="password" type="password" autocomplete="new-password"></label><label class="f">Type it again<input name="again" type="password" autocomplete="new-password"></label>`;
+const setupSheet = () => open(`<form data-form="lock-setup" novalidate>${title('Turn on the lock')}<p class="soft">Choose a password for Pocket. Face ID comes next, so you'll rarely type it.</p>${passwordFields}
+  <label class="check"><input type="checkbox" name="kept"><span>I've saved this password somewhere safe. If I lose it, nobody can recover my backups.</span></label><p class="err" role="alert"></p><button class="btn">Turn on</button></form>`);
+function newPassword(form) {
+  const p = form.elements.password.value, weak = V.weakPassword(p);
+  if (weak) return fail(weak);
+  if (p !== form.elements.again.value) return fail("The two passwords don't match.");
+  return p;
+}
+async function setupLock(form) {
+  const p = newPassword(form); if (!p) return;
+  if (!form.elements.kept.checked) return fail('Save the password first, then tick the box.');
+  await startLock(p, state); render();
+  if (await V.faceAvailable()) faceSheet(); else { sheet.close(); toast('The lock is on'); }
+}
+let newFace = null;
+function faceSheet() { newFace = null; open(`${title('Use Face ID?')}<p>Open Pocket with a look. Your iPhone will offer to save a passkey: that is the key to this app.</p><p class="soft small">Your password still works if Face ID doesn't.</p><p class="err" role="alert"></p><button class="btn" data-act="face-go">Use Face ID</button><button class="btn alt" data-act="close">Not now</button>`); }
+async function turnOnFace() {
+  try {
+    if (!newFace) newFace = await V.registerFace();
+    // Some iPhones only hand over the secret on a second look, which needs its own tap.
+    else newFace.secret = await V.askFace(newFace.id, newFace.salt);
+  } catch { return fail("Face ID didn't finish. Tap to try again."); }
+  if (!newFace.secret) {
+    if (newFace.asked) { newFace = null; return fail("This iPhone can't use Face ID for encryption. It needs iOS 18 or later. Your password still protects everything."); }
+    newFace.asked = true; return fail('Almost done. Tap once more to confirm.', true);
+  }
+  const f = newFace, key = vkey;
+  await updateVault(v => V.addFace(v, key, f.id, f.salt, f.secret));
+  newFace = null; render(); sheet.close(); toast('Face ID is on');
+}
+let faceAsk = null;
+async function faceUnlockKey() {
+  faceAsk?.abort(); faceAsk = new AbortController();
+  const secret = await V.askFace(vault.face.id, vault.face.salt, faceAsk.signal);
+  return secret && V.unlockWithFace(vault, secret);
+}
+/** Five wrong passwords start a wait that doubles each time. */
+const waitLeft = () => Math.ceil((stored(TRIES_KEY, { until: 0 }).until - Date.now()) / 1000);
+async function tryPassword(password) {
+  if (waitLeft() > 0) return { error: `Too many tries. Wait ${waitLeft()} seconds.` };
+  const key = await V.unlockWithPassword(vault, password);
+  if (key) { localStorage.removeItem(TRIES_KEY); return { key }; }
+  const n = (stored(TRIES_KEY, { n: 0 }).n || 0) + 1;
+  localStorage.setItem(TRIES_KEY, JSON.stringify({ n, until: n >= 5 ? Date.now() + Math.min(900, 30 * 2 ** (n - 5)) * 1000 : 0 }));
+  return { error: 'Wrong password.' };
+}
+async function unlock(key) {
+  const text = await V.readData(vault, key);
+  state = core.readBackup(text); vkey = key;
+  localStorage.removeItem(KEY); // left over only if the app closed halfway through turning the lock on or off
+  tab = 'home'; month = core.localDate().slice(0, 7); lastTouch = Date.now(); render(true);
+}
+const lockError = m => { const p = $('#lock-err'); if (p) p.textContent = m; };
+async function lock() {
+  if (!vault || !vkey) return;
+  await saving;
+  vkey = null; state = core.emptyState(); draft = acct = pers = gf = incoming = sealedFile = filePassword = newFace = null; query = filter = personId = '';
+  sheet.innerHTML = ''; if (sheet.open) sheet.close();
+  render();
+}
+/** Asks for Face ID or the password again before a change that weakens the lock. */
+let afterCheck = null;
+function checkFirst(heading, then) {
+  afterCheck = then;
+  open(`<form data-form="check">${title(heading)}${vault.face ? '<button type="button" class="btn" data-act="check-face">Confirm with Face ID</button><br>' : ''}<label class="f">Password<input name="password" type="password" autocomplete="current-password"></label><p class="err" role="alert"></p><button class="btn ${vault.face ? 'alt' : ''}">Confirm with password</button></form>`);
+}
+const passed = key => { const next = afterCheck; afterCheck = null; return next(key); };
+const newPasswordSheet = () => open(`<form data-form="new-password" novalidate>${title('Choose a new password')}${passwordFields}<p class="soft small">Older backups still need the password they were made with.</p><p class="err" role="alert"></p><button class="btn">Change password</button></form>`);
+async function turnOffLock() {
+  await saving;
+  localStorage.setItem(KEY, JSON.stringify(state)); localStorage.removeItem(VAULT_KEY); vault = null; vkey = null;
+  render(); sheet.close(); toast('The lock is off');
+}
+async function backUp() {
+  const sent = state;
+  if (vault) await saving;
+  if (await saveFile(`pocket-backup-${core.localDate()}.txt`, vault ? V.exportBackup(vault) : JSON.stringify(sent), 'text/plain')) { markBackup({ at: Date.now(), dirty: state !== sent }); render(); if (sheet.open) sheet.close(); }
+}
+
+let lastTouch = Date.now(), leftAt = 0;
+for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
+setInterval(() => { if (vkey && Date.now() - lastTouch > 300000) lock(); }, 15000); // left open and untouched for five minutes
+document.addEventListener('visibilitychange', async () => {
+  if (!vkey) return;
+  if (document.hidden) { leftAt = Date.now(); document.documentElement.setAttribute('data-away', ''); if (!vault.after) lock(); return; }
+  if (Date.now() - leftAt >= vault.after * 1000) await lock();
+  document.documentElement.removeAttribute('data-away');
+});
+
+function confirmRestore() {
   open(`${title('Restore this backup?')}<p>It has ${incoming.accounts.length} accounts, ${incoming.people.length} people and ${incoming.txs.length} transactions. It will replace the ${state.accounts.length} accounts and ${state.txs.length} transactions here now.</p><button class="btn" data-act="confirm-restore">Replace my data</button><button class="btn alt" data-act="close">Cancel</button>`);
 }
 
@@ -511,16 +672,31 @@ const actions = {
   settles: b => { pers.settles = b.dataset.v === 'yes'; press(b); $('#settle-part').hidden = !pers.settles; $('#record-part').hidden = pers.settles; }, side: b => { pers.side = b.dataset.v; press(b); },
   'delete-person': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, people: state.people.filter(p => p.id !== pers.p.id) })) { sheet.close(); toast('Deleted'); } },
   // Plain text, because share sheets accept it more widely than .json.
-  backup: async () => { const sent = state; if (await saveFile(`pocket-backup-${core.localDate()}.txt`, JSON.stringify(sent), 'text/plain')) { markBackup({ at: Date.now(), dirty: state !== sent }); render(); } },
-  csv: () => saveFile(`pocket-${core.localDate()}.csv`, '\ufeff' + core.toCSV(state), 'text/csv'),
+  backup: () => { if (vault) return backUp(); open(`${title("This backup isn't protected")}<p>Anyone who gets the file, or gets into your Gmail, could read it. Turn on the lock first and every backup is encrypted.</p><button class="btn" data-act="lock-setup">Turn on the lock</button><button class="btn alt" data-act="backup-open">Back up without protection</button>`); },
+  'backup-open': () => backUp(),
+  'lock-setup': () => setupSheet(), 'lock-now': () => lock(), 'face-on': () => faceSheet(), 'face-go': () => once(turnOnFace),
+  'unlock-face': () => once(async () => { let key = null; try { key = await faceUnlockKey(); } catch { /* cancelled */ } if (key) await unlock(key); else lockError("Face ID didn't unlock Pocket. Try again or use your password."); }),
+  'check-face': () => once(async () => { let key = null; try { key = await faceUnlockKey(); } catch { /* cancelled */ } if (key) await passed(key); else fail("Face ID didn't finish. Try again or use your password."); }),
+  after: b => once(async () => { const after = +b.dataset.v; await updateVault(async v => ({ ...v, after })); render(); }),
+  'face-off': () => checkFirst('Stop using Face ID', async () => { await updateVault(async ({ face, ...v }) => v); render(); sheet.close(); toast('Face ID is off'); }),
+  'change-password': () => checkFirst('Change password', () => newPasswordSheet()), 'lock-off': () => checkFirst('Turn off the lock', turnOffLock),
+  'cannot-unlock': () => open(`<form data-form="erase">${title("If you can't unlock")}<p>Without Face ID or the password, nobody can read this data, including the app's maker.</p><p>If you have a backup whose password you know, erase Pocket here and restore it. <strong>Erasing can't be undone.</strong></p><label class="f">Type ERASE to continue<input name="word" autocomplete="off" autocapitalize="characters"></label><p class="err" role="alert"></p><button class="btn danger">Erase Pocket on this device</button></form>`),
+  csv: b => { if (vault && !armed(b, 'Not encrypted. Tap again to export')) return; saveFile(`pocket-${core.localDate()}.csv`, '\ufeff' + core.toCSV(state), 'text/csv'); },
   'save-broken': () => saveFile('pocket-unreadable.json', broken, 'application/json'),
   restore: () => $('#file').click(),
-  'confirm-restore': () => { broken = null; if (commit(incoming)) { markBackup({ at: Date.now(), dirty: false }); render(); sheet.close(); toast('Restored'); } },
+  'confirm-restore': () => once(restoreNow),
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) actions[b.dataset.act](b); else if (e.target === sheet) sheet.close(); });
 document.addEventListener('submit', e => {
   e.preventDefault();
   const form = e.target;
+  const f = form.dataset.form;
+  if (f === 'lock-setup') once(() => setupLock(form));
+  if (f === 'open-backup') once(() => openBackup(form));
+  if (f === 'unlock') once(async () => { faceAsk?.abort(); const r = await tryPassword(form.elements.password.value); if (r.key) await unlock(r.key); else { form.elements.password.value = ''; lockError(r.error); } });
+  if (f === 'check') once(async () => { const r = await tryPassword(form.elements.password.value); if (r.key) await passed(r.key); else fail(r.error); });
+  if (f === 'new-password') once(async () => { const p = newPassword(form); if (!p) return; const key = vkey; await updateVault(v => V.setPassword(v, key, p)); markBackup({ ...backupInfo(), dirty: true }); sheet.close(); toast('Password changed. Make a new backup.'); });
+  if (f === 'erase') { if (form.elements.word.value.trim().toUpperCase() !== 'ERASE') return fail('Type ERASE to continue.'); for (const k of [KEY, VAULT_KEY, BACKUP_KEY, TRIES_KEY, LOOK_KEY]) localStorage.removeItem(k); location.reload(); }
   if (form.dataset.form === 'tx') saveTx();
   if (form.dataset.form === 'account') saveAccount(form);
   if (form.dataset.form === 'goal') saveGoal();
@@ -547,16 +723,20 @@ document.addEventListener('change', e => {
   if (t.name === 'owed' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
   if (t.name === 'account' && draft?.type === 'transfer' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
 });
-addEventListener('storage', e => { if (e.key === KEY) { broken = null; state = core.emptyState(); load(); render(); } });
+addEventListener('storage', e => {
+  if (e.key === VAULT_KEY) return location.reload(); // changed in another window
+  if (e.key === KEY && !vault) { broken = null; state = core.emptyState(); load(); render(); } });
 
 weave(); load(); render(true);
 // Coming back to the app later: refresh the date, the evening check and the current month.
 let seenMonth = core.localDate().slice(0, 7);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || sheet.open) return;
+  if (document.hidden || sheet.open || locked()) return;
   const now = core.localDate().slice(0, 7);
   if (month === seenMonth) month = now;
   seenMonth = now; render();
 });
+// iPhone may allow Face ID to start by itself on opening; if not, the button does it.
+if (locked() && vault.face) faceUnlockKey().then(key => key && locked() && unlock(key)).catch(() => {});
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -41,6 +41,8 @@ try {
   const text = () => js(`document.querySelector('#view').innerText`);
   const saved = () => js(`JSON.parse(localStorage.getItem('pocket.v1'))`);
   const pick = name => js(`[...document.querySelectorAll('#sheet [name=account] option')].find(o=>o.text===${JSON.stringify(name)}).value`);
+  main: {
+  if (process.argv.includes('--lock')) { await (await import('./lock-flow.mjs')).default({ cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot: n => shot(path.join(shots, n)) }); break main; }
   await nav(); await shot(path.join(shots, '1-welcome.png'));
 
   for (const [name, bal, last4, owed] of [['HBL', '85000', '1234'], ['Meezan', '120000', ''], ['Easypaisa', '4,500.50', ''], ['JazzCash', '0', ''], ['Cash', '7000', ''], ['Credit card', '15000', '', true], ['<img src=x onerror=alert(1)>', '0', '']]) {
@@ -149,7 +151,7 @@ try {
   await click('[data-tab=more]'); await click('[data-act=surprise]'); assert.notEqual((await saved()).look.theme, 'rose'); await go('moss', 'herringbone', 'auto');
 
   await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
-  await click('[data-tab=home]'); await click('[data-act=backup]'); await until(`!/Time for a backup/.test(document.querySelector('#view').innerText)`);
+  await click('[data-tab=home]'); await click('[data-act=backup]'); await click('[data-act=backup-open]'); await until(`!/Time for a backup/.test(document.querySelector('#view').innerText)`);
   await click('[data-tab=more]');
 
   // Restore through the real file picker input, then open with the server stopped.
@@ -162,6 +164,7 @@ try {
   // Damaged data is kept, not overwritten.
   await js(`localStorage.setItem('pocket.v1','{oops')`); await js('window.old=1'); await cmd('Page.navigate', { url }); await until(`!window.old && /couldn't be read/.test(document.body.innerText)`); assert.equal(await js(`localStorage.getItem('pocket.v1')`), '{oops');
   console.log('All browser checks passed');
+  }
   await cmd('Browser.close').catch(() => {});
 } catch (e) { console.error(e, errors); process.exitCode = 1; chrome.kill(); }
 clearTimeout(guard); server.close();
