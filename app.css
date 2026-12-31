@@ -106,3 +106,4 @@ label.f textarea{min-height:110px;resize:vertical}label.check{display:flex;gap:1
 .enter .plot i{animation:growy .55s .12s cubic-bezier(.2,.8,.3,1) backwards}.enter .cat i,.enter .meter i{animation:growx .55s .12s cubic-bezier(.2,.8,.3,1) backwards;transform-origin:left}
 @keyframes rise{from{transform:translateY(14px);opacity:0}}@keyframes growy{from{transform:scaleY(0)}}@keyframes growx{from{transform:scaleX(0)}}@keyframes up{from{transform:translateY(60px);opacity:.3}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.credit{text-align:center;margin:20px 0 4px}

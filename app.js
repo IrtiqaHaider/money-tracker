@@ -45,7 +45,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 20; // keep in step with CACHE in sw.js
+const VERSION = 21; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -281,7 +281,7 @@ function buyPage() {
   return `<div class="head"><button class="link" data-act="tab" data-tab="buys">‹ Installments</button><button class="link" data-act="edit-buy" data-id="${esc(b.id)}">Edit</button></div><h1>${esc(b.name)}</h1>
   <section class="hero note"><span>${s.next ? 'Left to pay' : 'All paid'}</span><b>${money(s.next ? s.left : s.paid + b.down)}</b><div class="split"><span>Paid so far<strong>${money(s.paid + b.down)}</strong></span><span>Full cost<strong>${money(s.total + b.down)}</strong></span></div></section>
   <section class="card"><div class="head"><h2>${s.done} of ${s.count} paid</h2><span class="soft">${s.pending} pending</span></div><div class="meter save"><i style="width:${(s.done / s.count) * 100}%"></i></div>
-    <span class="soft small">${s.next ? `Next: ${money(s.next.left)} ${dueText(s.next.due)}. Last one ${shortDay(s.end)}.` : s.extra ? `You paid ${money(s.extra)} more than planned.` : 'Nothing left to pay.'}${b.down ? ` The full cost includes a down payment of ${money(b.down)}.` : ''}${b.person ? ` For ${esc(personName(b.person))}.` : ''}</span></section>
+    <span class="soft small">${s.next ? `Next: ${money(s.next.left)} ${dueText(s.next.due)}. One ${B.cycleText(B.cycle(b))}, last one ${shortDay(s.end)}.` : s.extra ? `You paid ${money(s.extra)} more than planned.` : 'Nothing left to pay.'}${b.down ? ` The full cost includes a down payment of ${money(b.down)}.` : ''}${b.person ? ` For ${esc(personName(b.person))}.` : ''}</span></section>
   ${s.next ? `<button class="btn" data-act="pay-buy" data-id="${esc(b.id)}">Record a payment</button><br>` : ''}
   <section class="card"><h2>Installments</h2>${open.length ? '<p class="soft small">Tap one to change its amount.</p>' : ''}${open.slice(0, 6).map(partRow).join('')}${fold(`Show ${open.length - 6} later`, open.slice(6))}${fold(`Show ${paid.length} paid`, paid)}</section>
   <section class="card"><h2>Payments</h2>${s.payments.length ? core.newestFirst(s.payments).map(t => `<div class="day">${shortDay(t.date)}</div>${t.other ? otherRow(t) : txRow(t)}`).join('') : '<p class="soft">None recorded here yet.</p>'}${b.before ? `<p class="soft small">${b.before} paid before you added this.</p>` : ''}</section>`;
@@ -301,7 +301,7 @@ const more = () => `<div class="head"><button class="link" data-act="tab" data-t
   <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored on this device${state.cloud && vault ? ', with an encrypted copy in your Google Drive' : " only. If you lose the phone or delete the app, it's gone unless you have a backup"}.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
   <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">${vault ? 'Backups are encrypted. You need your Pocket password to open one.' : 'Backups are readable by anyone who has the file, until you turn on the privacy lock.'} Pick Gmail and send it to yourself, or pick Drive.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
   <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>
-  <section class="card"><h2>About</h2><p class="soft small">Version ${VERSION}. Pocket looks for updates when you open it.</p><button class="btn alt" data-act="check-update">Check for updates</button></section>`;
+  <section class="card"><h2>About</h2><p class="soft small">Version ${VERSION}. Pocket looks for updates when you open it.</p><button class="btn alt" data-act="check-update">Check for updates</button></section><p class="soft small credit">Made by Irtiqa Haider</p>`;
 const lockCard = () => (!vault
   ? '<section class="card"><h2>Privacy lock</h2><p class="soft small">Encrypts everything on this phone and in your backups. Opens with Face ID or your password.</p><button class="btn" data-act="lock-setup">Turn on the lock</button></section>'
   : `<section class="card"><div class="head"><h2>Privacy lock is on</h2><button class="link" data-act="lock-now">Lock now</button></div>
@@ -532,13 +532,14 @@ function saveEstimate(form) {
 
 let bf = null;
 function editBuy(id) {
-  const b = buyOf(id), cur = esc(state.currency);
+  const b = buyOf(id), cur = esc(state.currency), every = B.cycle(b || {});
   bf = b || null;
   open(`<form data-form="buy" novalidate>${title(b ? 'Edit purchase' : 'Add a purchase')}
     <label class="f">What is it?<input name="name" maxlength="40" autocomplete="off" placeholder="e.g. Phone, Car, Fridge" value="${esc(b?.name)}"></label>
     ${b ? '' : `<label class="f">One installment (${cur})<input name="amount" inputmode="decimal" autocomplete="off"><span class="hint">If they vary, enter the usual one. You can change any of them later.</span></label>`}
     <div class="two"><label class="f">How many in total<input name="count" inputmode="numeric" autocomplete="off" value="${b ? b.amounts.length : ''}"></label><label class="f">Already paid<input name="before" inputmode="numeric" autocomplete="off" placeholder="0" value="${b?.before || ''}"></label></div>
-    <label class="f">First installment was or is due<input type="date" name="first" value="${esc(b?.first ?? core.localDate())}"><span class="hint">The others follow on the same day each month.</span></label>
+    <div class="two"><label class="f">One is due every<input name="every" inputmode="numeric" autocomplete="off" value="${every.n}"></label><label class="f">Time<select name="unit">${B.UNITS.map(u => `<option value="${u}" ${u === every.unit ? 'selected' : ''}>${{ week: 'Week(s)', month: 'Month(s)', year: 'Year(s)' }[u]}</option>`).join('')}</select></label></div>
+    <label class="f">First installment was or is due<input type="date" name="first" value="${esc(b?.first ?? core.localDate())}"></label>
     <label class="f">Down payment (optional, ${cur})<input name="down" inputmode="decimal" autocomplete="off" placeholder="0" value="${b?.down ? core.toInput(b.down) : ''}"><span class="hint">Added to the full cost only. If you're paying it now, also add it as money out.</span></label>
     ${state.people.length ? `<label class="f">For someone else? (optional)<select name="person"><option value="">No, it's mine</option>${state.people.map(p => `<option value="${esc(p.id)}" ${p.id === b?.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
     <div class="outcome" id="outcome" aria-live="polite"></div>
@@ -548,18 +549,19 @@ function editBuy(id) {
 /** The purchase as typed, or an error to show. */
 function readBuy() {
   const f = sheet.querySelector('[data-form=buy]').elements, whole = s => (/^\d+$/.test(s.trim()) ? Number(s) : null);
-  const name = f.name.value.trim(), amount = bf ? null : core.parseAmount(f.amount.value), count = whole(f.count.value), before = whole(f.before.value || '0'), down = core.parseAmount(f.down.value.trim() || '0');
+  const name = f.name.value.trim(), amount = bf ? null : core.parseAmount(f.amount.value), count = whole(f.count.value), before = whole(f.before.value || '0'), every = { n: whole(f.every.value), unit: f.unit.value }, down = core.parseAmount(f.down.value.trim() || '0');
   if (!name) return { error: 'Give it a name.' };
   if (!bf && !amount) return { error: 'Enter the amount of one installment.' };
   if (!(count >= 1 && count <= 360)) return { error: 'Enter how many installments there are, from 1 to 360.' };
   if (before === null || before > count) return { error: `Enter how many are already paid, from 0 to ${count}.` };
+  if (!(every.n >= 1 && every.n <= 60)) return { error: 'Enter how often one is due, from 1 to 60.' };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.first.value)) return { error: 'Pick the first due date.' };
   if (down === null) return { error: 'Enter the down payment as a number, or leave it empty.' };
-  return { buy: { id: bf?.id || uid(), name, first: f.first.value, amounts: bf ? B.resize(bf.amounts, count) : Array(count).fill(amount), before, down, ...(f.person?.value ? { person: f.person.value } : {}), ...(bf?.others ? { others: bf.others } : {}) } };
+  return { buy: { id: bf?.id || uid(), name, first: f.first.value, amounts: bf ? B.resize(bf.amounts, count) : Array(count).fill(amount), before, down, ...(f.person?.value ? { person: f.person.value } : {}), ...(every.n === 1 && every.unit === 'month' ? {} : { every }), ...(bf?.others ? { others: bf.others } : {}) } };
 }
 function buyOutcome() {
   const { buy: b } = readBuy();
-  $('#outcome').innerHTML = b ? `<strong>Full cost ${money(b.amounts.reduce((n, a) => n + a, b.down))}</strong><p>${b.amounts.length - b.before} left to pay. The last one is due ${shortDay(B.dueDate(b.first, b.amounts.length - 1))}.</p>` : '';
+  $('#outcome').innerHTML = b ? `<strong>Full cost ${money(b.amounts.reduce((n, a) => n + a, b.down))}</strong><p>${b.amounts.length - b.before} left to pay, one ${B.cycleText(B.cycle(b))}. The last one is due ${shortDay(B.dueDate(b.first, b.amounts.length - 1, B.cycle(b)))}.</p>` : '';
 }
 function saveBuy() {
   const { buy: b, error } = readBuy();
@@ -581,7 +583,7 @@ function editOther(id) {
 let pf = null;
 function editPart(i) {
   const b = buyOf(buyId); pf = { i, later: false };
-  open(`<form data-form="part" novalidate>${title(`Installment ${i + 1}`)}<p class="soft">Due ${shortDay(B.dueDate(b.first, i))}</p><label class="f">Amount (${esc(state.currency)})<input name="amount" inputmode="decimal" autocomplete="off" value="${core.toInput(b.amounts[i])}"></label>
+  open(`<form data-form="part" novalidate>${title(`Installment ${i + 1}`)}<p class="soft">Due ${shortDay(B.dueDate(b.first, i, B.cycle(b)))}</p><label class="f">Amount (${esc(state.currency)})<input name="amount" inputmode="decimal" autocomplete="off" value="${core.toInput(b.amounts[i])}"></label>
     ${i < b.amounts.length - 1 ? seg('later', [['no', 'Only this one'], ['yes', 'This and later']], 'no') : ''}<p class="err" role="alert"></p><button class="btn">Save</button></form>`);
 }
 function savePart(form) {
