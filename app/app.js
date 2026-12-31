@@ -47,7 +47,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 22; // keep in step with CACHE in sw.js
+const VERSION = 23; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries', HIDE_KEY = 'pocket.hide';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -152,9 +152,9 @@ function home() {
   const recent = core.newestFirst(state.txs.filter(t => t.date.startsWith(month))).slice(0, 5);
   const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
-  const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
+  const owedNote = sp.owed ? `<span class="small">${money(sp.spend)} in your ${hasSavings ? 'everyday ' : ''}accounts, minus ${money(sp.owed)} you owe others</span>` : '';
   return `${top}${updateCard()}${dueCards()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
-  <section class="hero note"><div class="head"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span>${hideButton()}</div><b${hidden() ? ' data-act="hide"' : ''}>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
+  <section class="hero note"><div class="head"><span>${hasSavings || sp.owed ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span>${hideButton()}</div><b${hidden() ? ' data-act="hide"' : ''}>${money(sp.free)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>All yours<strong>${money(sp.free + sp.saved)}</strong></span></div>` : ''}</section>
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
   <section class="card">${monthBar()}<div class="pair"><div><span class="soft small"><i class="key in"></i>Came in</span><b>${money(now.in)}</b></div><div><span class="soft small"><i class="key out"></i>Went out</span><b>${money(now.out)}</b></div></div>

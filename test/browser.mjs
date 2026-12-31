@@ -159,7 +159,11 @@ try {
 
   await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
   // One tap hides amounts on every page, it is remembered, and sheets still work.
-  await click('[data-tab=home]'); const seen = /PKR\s*[−-]?\d/; assert.match(await text(), seen); const dataBefore = JSON.stringify(await saved()); await shot(path.join(shots, '30-shown.png')); await click('[data-act=hide]'); await nav();
+  await click('[data-tab=home]'); const seen = /PKR\s*[−-]?\d/; assert.match(await text(), seen);
+  // What is owed to others is left out of the big number, and the line below adds up to the accounts.
+  const n = s => Number(s.replace(/,/g, '')), card = await js(`document.querySelector('.hero').innerText`), [, free, all, owe, saved0, mine] = /spend\s+PKR ([\d,.]+)\s+PKR ([\d,.]+) in your everyday accounts, minus PKR ([\d,.]+) you owe others[\s\S]*Saved\s+PKR ([\d,.]+)[\s\S]*All yours\s+PKR ([\d,.]+)/.exec(card).map(n);
+  assert.equal(owe, 140000); assert.equal(free, all - owe); assert.equal(mine, free + saved0);
+  const dataBefore = JSON.stringify(await saved()); await shot(path.join(shots, '30-shown.png')); await click('[data-act=hide]'); await nav();
   await js(`document.querySelectorAll('details').forEach(d=>d.open=true)`); assert.doesNotMatch(await js(`document.querySelector('#view').innerHTML`), seen); assert.match(await text(), /PKR ••••/); await shot(path.join(shots, '31-hidden.png'));
   for (const go of ['activity', 'accounts', 'people']) { await click(`[data-tab=${go}]`); assert.match(await text(), /PKR ••••/, go); assert.doesNotMatch(await js(`document.querySelector('#view').innerHTML`), seen, go); }
   await click('[data-act=person]'); assert.doesNotMatch(await text(), seen); await click('[data-tab=home]'); await click('[data-tab=goals]'); assert.match(await text(), /PKR ••••/); assert.doesNotMatch(await text(), seen);
