@@ -1,4 +1,5 @@
 // Things bought on installments. Payments are ordinary transactions linked with `buy`, of any size and any number.
+// `buy.others` holds payments that didn't come from the user's accounts: they count here and nowhere else.
 // Their total fills the installments in order, so part payments and extra payments both work.
 import { localDate } from './core.js';
 
@@ -11,7 +12,7 @@ export const daysUntil = (date, today) => Math.round((Date.parse(date) - Date.pa
 
 /** Where one purchase stands. `buy.before` installments were paid before it was added here. */
 export function standing(state, buy, today) {
-  const payments = state.txs.filter(t => t.buy === buy.id), sent = payments.reduce((n, t) => n + t.amount, 0);
+  const payments = [...state.txs.filter(t => t.buy === buy.id), ...(buy.others || []).map(o => ({ ...o, other: true }))], sent = payments.reduce((n, t) => n + t.amount, 0);
   let pool = sent, earlier = 0;
   const rows = buy.amounts.map((amount, i) => {
     let got = amount;
