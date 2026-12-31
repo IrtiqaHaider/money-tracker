@@ -1,5 +1,6 @@
 // Pure money logic: no DOM, no storage. Amounts are whole minor units (e.g. paisa).
 import { readLook } from './themes.js';
+import { readCloud } from './cloud.js';
 
 export const CATEGORIES = {
   out: ['Groceries', 'Eating out', 'Transport', 'Bills', 'Rent', 'Installments', 'Shopping', 'Health', 'Family', 'Education', 'Fun', 'Fees', 'Other'],
@@ -202,5 +203,5 @@ export function readBackup(json) {
     if (t.person) base.person = t.person;
     return t.owed ? { ...base, owed: true } : { ...base, category: str(t.category) ? t.category : 'Other' };
   });
-  return { version: 1, currency: d.currency, accounts, people, goals, ranked: true, quiet: (Array.isArray(d.quiet) ? d.quiet : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)), ...(d.look ? { look: readLook(d.look) } : {}), ...usual, txs };
+  return { version: 1, currency: d.currency, accounts, people, goals, ranked: true, quiet: (Array.isArray(d.quiet) ? d.quiet : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)), ...(d.look ? { look: readLook(d.look) } : {}), ...readCloud(d.cloud), ...usual, txs };
 }

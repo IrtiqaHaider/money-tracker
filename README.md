@@ -2,7 +2,7 @@
 
 A calm, simple money tracker for iPhone, made of cloth. It is a web app: open the link in Safari, then Share → Add to Home Screen. It works offline.
 
-Everything you enter stays on your device. There is no account, no server and no tracking, and the page is not allowed to contact any other site.
+Everything you enter stays on your device unless you back it up. There is no account, no server and no tracking. The only outside address the page may contact is Google's script service, and only if you set up the optional backup: it sends already-encrypted data to a script in your own Google account (`app/google-backup.txt`).
 
 - `app/` is the whole app. There is nothing to build or install.
 - `node serve.mjs` previews it at http://localhost:4173

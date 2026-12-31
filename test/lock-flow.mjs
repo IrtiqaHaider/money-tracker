@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-export default async function lockFlow({ cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot }) {
+export default async function lockFlow({ on, cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot }) {
   const PW = 'maple river lantern', NEW = 'quiet copper kettle';
   await cmd('WebAuthn.enable');
   await cmd('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true } });
@@ -46,6 +46,24 @@ export default async function lockFlow({ cmd, js, until, nav, click, set, submit
   await cmd('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile }); await settings(); await click('[data-act=backup]');
   let name; for (let i = 0; i < 60 && !name; i++) { name = (await readdir(profile)).find(f => /^pocket-backup.*\.txt$/.test(f)); await new Promise(r => setTimeout(r, 50)); }
   const file = await readFile(path.join(profile, name), 'utf8'); assert.match(file, /"pocket":"encrypted"/); assert.doesNotMatch(file, /Secret|55555|face/);
+
+  // Automatic Google backup, with Google's side faked at the network.
+  const got = []; let google = 'ok';
+  on['Fetch.requestPaused'] = p => { got.push(p.request.postData || ''); if (google === 'down') return cmd('Fetch.failRequest', { requestId: p.requestId, errorReason: 'ConnectionRefused' });
+    cmd('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Access-Control-Allow-Origin', value: '*' }], body: Buffer.from(google === 'ok' ? '{"ok":true}' : '<html>Sign in</html>').toString('base64') }); };
+  await cmd('Fetch.enable', { patterns: [{ urlPattern: 'https://script.google.com/*' }] });
+  const leave = () => js(`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));delete document.hidden`);
+  const back = async () => { await until(isLocked.replace('innerText', 'textContent')); await js(`document.documentElement.removeAttribute('data-away')`); await click('[data-act=unlock-face]'); await until(isOpen); };
+  await settings(); await click('[data-act=cloud-setup]'); await shot('33-google.png'); await set('url', 'https://evil.example/exec'); await submit(); await until(`/should start with/.test(document.querySelector('.err').textContent)`); assert.equal(got.length, 0);
+  google = 'login'; await set('url', 'https://script.google.com/macros/s/AKfycbTEST_-1234567890abcdef/exec'); await submit(); await until(`/set to Anyone/.test(document.querySelector('.err').textContent)`);
+  google = 'ok'; await submit(); await closed(); assert.match(got.at(-1), /"pocket":"encrypted".*"device":"[a-z0-9]{4}"/); assert.doesNotMatch(got.join(), /Secret|55555|face|maple/); assert.match(await text(), /On\. Last saved/); await shot('34-google-on.png');
+  // A change is sent on leaving, even though the app locks at the same moment.
+  let n = got.length; const edit = async v => { await click('[data-tab=accounts]'); await click('[data-act=edit-account]'); await set('bal', v); await submit(); await closed(); };
+  await edit('44444'); await leave(); await back(); for (let i = 0; i < 60 && got.length === n; i++) await new Promise(r => setTimeout(r, 50)); assert.equal(got.length, n + 1);
+  // Offline: nothing is lost, it says so, and the next try works.
+  google = 'down'; await edit('55555'); await leave(); await back(); await settings(); await until(`/Not saved yet/.test(document.body.innerText)`); assert.ok(await js(`JSON.parse(localStorage.getItem('pocket.backup')).dirty`));
+  google = 'ok'; await click('[data-act=cloud-now]'); await until(`/On\\. Last saved/.test(document.body.innerText)`); assert.ok(!(await js(`JSON.parse(localStorage.getItem('pocket.backup')).dirty`)));
+  errors.splice(0, errors.length, ...errors.filter(e => !/script\.google\.com/.test(e)));
 
   // Changing the password asks first; then only the new one works.
   await settings(); await click('[data-act=change-password]'); await set('password', 'nope nope nope'); await submit(); await until(`/Wrong/.test(document.querySelector('.err').textContent)`);

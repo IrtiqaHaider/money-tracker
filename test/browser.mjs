@@ -12,13 +12,14 @@ const url = `http://localhost:${server.address().port}/`;
 const profile = await mkdtemp(path.join(os.tmpdir(), 'pocket-test-'));
 const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const guard = setTimeout(() => { console.error('TIMEOUT'); chrome.kill(); process.exit(1); }, 50000);
-const errors = []; let id = 0; const pending = new Map();
+const errors = [], on = {}; let id = 0; const pending = new Map();
 try {
   const ws = await new Promise((ok, no) => { let b = ''; chrome.stderr.on('data', d => { b += d; const m = /ws:\/\/\S+/.exec(b); if (m) ok(m[0]); }); chrome.once('exit', () => no(new Error('Chrome exited: ' + b))); });
   const targets = await (await fetch(`http://${new URL(ws).host}/json`)).json();
   const sock = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => sock.addEventListener('open', r));
   sock.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.id) { pending.get(m.id)(m); pending.delete(m.id); }
+    on[m.method]?.(m.params);
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description);
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') errors.push(m.params.entry.text + ' ' + m.params.entry.url); });
   const cmd = (method, params = {}) => new Promise((ok, no) => { pending.set(++id, m => (m.error ? no(new Error(m.error.message)) : ok(m.result))); sock.send(JSON.stringify({ id, method, params })); });
@@ -42,7 +43,7 @@ try {
   const saved = () => js(`JSON.parse(localStorage.getItem('pocket.v1'))`);
   const pick = name => js(`[...document.querySelectorAll('#sheet [name=account] option')].find(o=>o.text===${JSON.stringify(name)}).value`);
   main: {
-  if (process.argv.includes('--lock')) { await (await import('./lock-flow.mjs')).default({ cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot: n => shot(path.join(shots, n)) }); break main; }
+  if (process.argv.includes('--lock')) { await (await import('./lock-flow.mjs')).default({ on, cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot: n => shot(path.join(shots, n)) }); break main; }
   await nav(); await shot(path.join(shots, '1-welcome.png'));
 
   for (const [name, bal, last4, owed] of [['HBL', '85000', '1234'], ['Meezan', '120000', ''], ['Easypaisa', '4,500.50', ''], ['JazzCash', '0', ''], ['Cash', '7000', ''], ['Credit card', '15000', '', true], ['<img src=x onerror=alert(1)>', '0', '']]) {

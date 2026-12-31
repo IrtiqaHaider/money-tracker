@@ -2,6 +2,7 @@ import * as core from './core.js';
 import { weave } from './cloth.js';
 import * as plan from './plan.js';
 import * as V from './vault.js';
+import { cloudUrl, send } from './cloud.js';
 import { insights, missedDay, LEARN_DAYS } from './insights.js';
 import { THEMES, FABRICS, readLook, surprise } from './themes.js';
 
@@ -69,7 +70,7 @@ function commit(next) {
   if (vault) {
     const key = vkey, text = JSON.stringify(next);
     updateVault(v => V.saveData(v, key, text)).catch(() => toast('Could not save: storage is full or blocked'));
-    state = next; markBackup({ ...backupInfo(), dirty: true }); render(); return true;
+    state = next; markBackup({ ...backupInfo(), dirty: true }); render(); syncSoon(); return true;
   }
   try { localStorage.setItem(KEY, JSON.stringify(next)); }
   catch { toast('Could not save: storage is full or blocked'); return false; }
@@ -256,8 +257,9 @@ const lookCard = () => {
 };
 const more = () => `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Settings</h1>
   ${lockCard()}
+  ${cloudCard()}
   ${lookCard()}
-  <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored only on this device. If you lose the phone or delete the app, it's gone unless you have a backup.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
+  <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored on this device${state.cloud && vault ? ', with an encrypted copy in your Google Drive' : " only. If you lose the phone or delete the app, it's gone unless you have a backup"}.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
   <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">${vault ? 'Backups are encrypted. You need your Pocket password to open one.' : 'Backups are readable by anyone who has the file, until you turn on the privacy lock.'} Pick Gmail and send it to yourself, or pick Drive.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
   <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>`;
 const lockCard = () => (!vault
@@ -569,6 +571,8 @@ async function turnOnFace() {
   await updateVault(v => V.addFace(v, key, f.id, f.salt, f.secret));
   newFace = null; render(); sheet.close(); toast('Face ID is on');
 }
+let scriptText = '';
+fetch('google-backup.txt').then(r => (r.ok ? r.text() : '')).then(t => { scriptText = t; }).catch(() => {}); // ready before the tap, as iPhone only allows copying right away
 let faceAsk = null;
 async function faceUnlockKey() {
   faceAsk?.abort(); faceAsk = new AbortController();
@@ -589,6 +593,7 @@ async function unlock(key) {
   const text = await V.readData(vault, key);
   state = core.readBackup(text); vkey = key;
   localStorage.removeItem(KEY); // left over only if the app closed halfway through turning the lock on or off
+  if (state.cloud && backupInfo().dirty) syncSoon(1500);
   tab = 'home'; month = core.localDate().slice(0, 7); lastTouch = Date.now(); render(true);
 }
 const lockError = m => { const p = $('#lock-err'); if (p) p.textContent = m; };
@@ -618,12 +623,52 @@ async function backUp() {
   if (await saveFile(`pocket-backup-${core.localDate()}.txt`, vault ? V.exportBackup(vault) : JSON.stringify(sent), 'text/plain')) { markBackup({ at: Date.now(), dirty: state !== sent }); render(); if (sheet.open) sheet.close(); }
 }
 
+// ---- automatic Google backup: only ever sends the encrypted copy ----
+let changes = 0, sent = 0, syncTimer = null, syncing = null, syncError = '', target = null; // target outlives the lock, so a last change still gets sent
+function syncSoon(wait = 6000) { changes++; target = state.cloud || null; clearTimeout(syncTimer); if (target) syncTimer = setTimeout(sync, wait); }
+function sync() {
+  clearTimeout(syncTimer);
+  if (!target || !vault || sent === changes) return syncing;
+  return syncing ??= (async () => {
+    const upTo = changes, to = target;
+    try {
+      await saving;
+      await send(to.url, JSON.stringify({ ...JSON.parse(V.exportBackup(vault)), device: to.device }));
+      sent = upTo; syncError = ''; markBackup({ at: Date.now(), dirty: changes !== sent });
+    } catch (e) { syncError = navigator.onLine === false ? 'No internet. It will try again.' : e.name === 'TypeError' || e.name === 'TimeoutError' ? "Couldn't reach Google. It will try again." : e.message; }
+    syncing = null;
+    if (!syncError && changes !== sent) syncTimer = setTimeout(sync, 6000);
+    if (!locked() && !sheet.open && ['more', 'home'].includes(tab)) render();
+  })();
+}
+addEventListener('online', () => sync());
+const cloudCard = () => {
+  const at = backupInfo().at, head = '<h2>Automatic Google backup</h2>';
+  if (!vault) return `<section class="card">${head}<p class="soft small">${state.cloud ? 'Paused while the privacy lock is off.' : 'Saves to your Google Drive by itself. Turn on the privacy lock first, so only encrypted backups leave this phone.'}</p></section>`;
+  if (!state.cloud) return `<section class="card">${head}<p class="soft small">Set it up once, then every change is saved to your Google Drive by itself. Always encrypted.</p><button class="btn" data-act="cloud-setup">Set up</button></section>`;
+  return `<section class="card">${head}<p>${syncError ? `<strong>Not saved yet.</strong> ${esc(syncError)}` : at ? `On. Last saved ${new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.` : 'On. Saving soon.'}</p><button class="btn alt" data-act="cloud-now">Save now</button><button class="btn danger" data-act="cloud-off">Disconnect</button></section>`;
+};
+const cloudSheet = () => open(`<form data-form="cloud" novalidate>${title('Automatic Google backup')}<p>Do steps 1 to 5 once, on a computer if you can. Use your personal Gmail.</p>
+  <ol class="steps"><li>Open <strong>${esc(location.host + location.pathname)}google-backup.txt</strong> and copy all of it.</li><li>Go to <strong>script.google.com</strong>, choose <strong>New project</strong>, delete what's there and paste. Save.</li>
+  <li>Choose <strong>Deploy → New deployment</strong>, then the gear icon and <strong>Web app</strong>.</li><li>Set <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong>. Deploy, and allow access to your own Drive.</li><li>Copy the <strong>Web app URL</strong>. Treat it like a password.</li></ol>
+  <button type="button" class="btn alt" data-act="copy-script">Copy the script here instead</button><br>
+  <label class="f">Web app URL<input name="url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/…/exec"></label><p class="err" role="alert"></p><button class="btn">Connect</button></form>`);
+async function connectCloud(form) {
+  const url = cloudUrl(form.elements.url.value);
+  if (!url) return fail('That should start with https://script.google.com/ and end with /exec.');
+  fail('Checking with Google…', true);
+  try { await send(url, JSON.stringify({ pocket: 'hello' })); }
+  catch (e) { return fail(e.name === 'TypeError' || e.name === 'TimeoutError' ? "Couldn't reach it. Check your internet, and that access is set to Anyone." : e.message); }
+  if (!commit({ ...state, cloud: { url, device: Array.from(V.randomBytes(4), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('') } })) return;
+  await sync(); sheet.close(); render(); toast(syncError ? 'Connected. It will save soon.' : 'Connected and saved to Google');
+}
+
 let lastTouch = Date.now(), leftAt = 0;
 for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
 setInterval(() => { if (vkey && Date.now() - lastTouch > 300000) lock(); }, 15000); // left open and untouched for five minutes
 document.addEventListener('visibilitychange', async () => {
   if (!vkey) return;
-  if (document.hidden) { leftAt = Date.now(); document.documentElement.setAttribute('data-away', ''); if (!vault.after) lock(); return; }
+  if (document.hidden) { sync(); leftAt = Date.now(); document.documentElement.setAttribute('data-away', ''); if (!vault.after) lock(); return; }
   if (Date.now() - leftAt >= vault.after * 1000) await lock();
   document.documentElement.removeAttribute('data-away');
 });
@@ -674,6 +719,10 @@ const actions = {
   // Plain text, because share sheets accept it more widely than .json.
   backup: () => { if (vault) return backUp(); open(`${title("This backup isn't protected")}<p>Anyone who gets the file, or gets into your Gmail, could read it. Turn on the lock first and every backup is encrypted.</p><button class="btn" data-act="lock-setup">Turn on the lock</button><button class="btn alt" data-act="backup-open">Back up without protection</button>`); },
   'backup-open': () => backUp(),
+  'cloud-setup': () => cloudSheet(),
+  'cloud-now': () => once(async () => { changes++; target = state.cloud; await sync(); render(); toast(syncError || 'Saved to Google'); }),
+  'cloud-off': b => { if (armed(b, 'Tap again to disconnect')) { const { cloud, ...rest } = state; if (commit(rest)) toast('Disconnected. Backups already in Drive stay there.'); } },
+  'copy-script': () => once(async () => { try { await navigator.clipboard.writeText(scriptText); toast('Script copied'); } catch { fail("Couldn't copy. Open the address in step 1 instead."); } }),
   'lock-setup': () => setupSheet(), 'lock-now': () => lock(), 'face-on': () => faceSheet(), 'face-go': () => once(turnOnFace),
   'unlock-face': () => once(async () => { let key = null; try { key = await faceUnlockKey(); } catch { /* cancelled */ } if (key) await unlock(key); else lockError("Face ID didn't unlock Pocket. Try again or use your password."); }),
   'check-face': () => once(async () => { let key = null; try { key = await faceUnlockKey(); } catch { /* cancelled */ } if (key) await passed(key); else fail("Face ID didn't finish. Try again or use your password."); }),
@@ -692,6 +741,7 @@ document.addEventListener('submit', e => {
   const form = e.target;
   const f = form.dataset.form;
   if (f === 'lock-setup') once(() => setupLock(form));
+  if (f === 'cloud') once(() => connectCloud(form));
   if (f === 'open-backup') once(() => openBackup(form));
   if (f === 'unlock') once(async () => { faceAsk?.abort(); const r = await tryPassword(form.elements.password.value); if (r.key) await unlock(r.key); else { form.elements.password.value = ''; lockError(r.error); } });
   if (f === 'check') once(async () => { const r = await tryPassword(form.elements.password.value); if (r.key) await passed(r.key); else fail(r.error); });
