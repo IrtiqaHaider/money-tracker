@@ -44,6 +44,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
+const VERSION = 18; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -143,7 +144,7 @@ function home() {
   const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
   const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
-  return `${top}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
+  return `${top}${updateCard()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
   <section class="hero note"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span><b>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
@@ -256,12 +257,14 @@ const lookCard = () => {
   <span class="soft small">Brightness</span>${seg('mode', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], l.mode)}</section>`;
 };
 const more = () => `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Settings</h1>
+  ${updateCard()}
   ${lockCard()}
   ${cloudCard()}
   ${lookCard()}
   <section class="card"><h2>Your data</h2><p class="soft small">Everything is stored on this device${state.cloud && vault ? ', with an encrypted copy in your Google Drive' : " only. If you lose the phone or delete the app, it's gone unless you have a backup"}.</p><p class="small">Last backup: ${backupInfo().at ? new Date(backupInfo().at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'never'}</p>
   <button class="btn" data-act="backup">Back up to Gmail or Drive</button><p class="soft small">${vault ? 'Backups are encrypted. You need your Pocket password to open one.' : 'Backups are readable by anyone who has the file, until you turn on the privacy lock.'} Pick Gmail and send it to yourself, or pick Drive.</p><button class="btn alt" data-act="restore">Restore a backup</button><button class="btn alt" data-act="csv">Export for Excel</button><input type="file" id="file" accept=".txt,.json,text/plain,application/json" hidden></section>
-  <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>`;
+  <section class="card"><label class="f">Currency code<input id="currency" maxlength="3" autocapitalize="characters" autocomplete="off" value="${esc(state.currency)}"></label><p class="soft small">Changes the label only. Amounts are not converted.</p></section>
+  <section class="card"><h2>About</h2><p class="soft small">Version ${VERSION}. Pocket looks for updates when you open it.</p><button class="btn alt" data-act="check-update">Check for updates</button></section>`;
 const lockCard = () => (!vault
   ? '<section class="card"><h2>Privacy lock</h2><p class="soft small">Encrypts everything on this phone and in your backups. Opens with Face ID or your password.</p><button class="btn" data-act="lock-setup">Turn on the lock</button></section>'
   : `<section class="card"><div class="head"><h2>Privacy lock is on</h2><button class="link" data-act="lock-now">Lock now</button></div>
@@ -575,9 +578,17 @@ let scriptText = '';
 fetch('google-backup.txt').then(r => (r.ok ? r.text() : '')).then(t => { scriptText = t; }).catch(() => {}); // ready before the tap, as iPhone only allows copying right away
 let faceAsk = null;
 async function faceUnlockKey() {
-  faceAsk?.abort(); faceAsk = new AbortController();
-  const secret = await V.askFace(vault.face.id, vault.face.salt, faceAsk.signal);
-  return secret && V.unlockWithFace(vault, secret);
+  faceAsk?.abort(); const ask = faceAsk = new AbortController();
+  try {
+    const secret = await V.askFace(vault.face.id, vault.face.salt, ask.signal);
+    return secret && await V.unlockWithFace(vault, secret);
+  } finally { if (faceAsk === ask) { faceAsk = null; faceEnded = Date.now(); } }
+}
+let faceEnded = 0;
+/** Asks by itself when Pocket opens or comes back. iPhone may refuse without a tap; the button is there for that. */
+function offerFace() {
+  if (!locked() || broken || !vault.face || faceAsk || working || sheet.open || Date.now() - faceEnded < 3000) return;
+  faceUnlockKey().then(key => key && locked() && unlock(key)).catch(() => {});
 }
 /** Five wrong passwords start a wait that doubles each time. */
 const waitLeft = () => Math.ceil((stored(TRIES_KEY, { until: 0 }).until - Date.now()) / 1000);
@@ -600,9 +611,10 @@ const lockError = m => { const p = $('#lock-err'); if (p) p.textContent = m; };
 async function lock() {
   if (!vault || !vkey) return;
   await saving;
+  if (!vkey) return; // already locked while waiting
   vkey = null; state = core.emptyState(); draft = acct = pers = gf = incoming = sealedFile = filePassword = newFace = null; query = filter = personId = '';
   sheet.innerHTML = ''; if (sheet.open) sheet.close();
-  render();
+  render(); applyUpdate();
 }
 /** Asks for Face ID or the password again before a change that weakens the lock. */
 let afterCheck = null;
@@ -663,14 +675,48 @@ async function connectCloud(form) {
   await sync(); sheet.close(); render(); toast(syncError ? 'Connected. It will save soon.' : 'Connected and saved to Google');
 }
 
+// ---- updates ----
+let registration = null, updateReady = false, updateWanted = false, shownAt = Date.now(), checkedAt = Date.now();
+async function updateNow() { await saving; location.reload(); }
+/** Switches to a new version by itself only when nothing can be interrupted; otherwise Home and Settings offer it. */
+function applyUpdate() {
+  if (!updateReady) return;
+  const quiet = !sheet.open && !working && (vault ? locked() && !faceAsk && !$('[data-form=unlock] [name=password]')?.value : Date.now() - shownAt < 8000);
+  if (updateWanted || quiet) return updateNow();
+  if (!locked() && !sheet.open && ['more', 'home'].includes(tab)) render();
+}
+const updateCard = () => (updateReady ? '<section class="card nudge"><div><strong>Update ready</strong><span class="soft small">A new version of Pocket. Your data stays as it is.</span></div><button class="btn alt" data-act="update-now">Update</button></section>' : '');
+async function checkForUpdate() {
+  if (updateReady) return updateNow();
+  if (!registration) return toast("Updates aren't available here");
+  toast('Checking…');
+  try { await Promise.race([registration.update(), new Promise((_, no) => setTimeout(no, 15000, new Error('slow')))]); }
+  catch { return toast("Couldn't check. Try again when you're online."); }
+  if (updateReady) return updateNow();
+  if (registration.installing || registration.waiting) { updateWanted = true; toast('Updating…'); } else toast('You have the latest version');
+}
+if ('serviceWorker' in navigator) {
+  let had = !!navigator.serviceWorker.controller; // the very first install isn't an update
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { updateReady = true; applyUpdate(); } had = true; });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    shownAt = Date.now(); applyUpdate();
+    if (Date.now() - checkedAt > 60000) { checkedAt = Date.now(); registration?.update().catch(() => {}); }
+  });
+}
+
 let lastTouch = Date.now(), leftAt = 0;
 for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, () => { lastTouch = Date.now(); }, { passive: true, capture: true });
 setInterval(() => { if (vkey && Date.now() - lastTouch > 300000) lock(); }, 15000); // left open and untouched for five minutes
 document.addEventListener('visibilitychange', async () => {
-  if (!vkey) return;
-  if (document.hidden) { sync(); leftAt = Date.now(); document.documentElement.setAttribute('data-away', ''); if (!vault.after) lock(); return; }
-  if (Date.now() - leftAt >= vault.after * 1000) await lock();
-  document.documentElement.removeAttribute('data-away');
+  if (document.hidden) {
+    if (vkey) { sync(); leftAt = Date.now(); document.documentElement.setAttribute('data-away', ''); if (!vault.after) lock(); }
+    return;
+  }
+  // The cover must always come off, including when Pocket locked itself while away.
+  try { if (vkey && Date.now() - leftAt >= vault.after * 1000) await lock(); }
+  finally { document.documentElement.removeAttribute('data-away'); }
+  offerFace();
 });
 
 function confirmRestore() {
@@ -718,7 +764,7 @@ const actions = {
   'delete-person': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, people: state.people.filter(p => p.id !== pers.p.id) })) { sheet.close(); toast('Deleted'); } },
   // Plain text, because share sheets accept it more widely than .json.
   backup: () => { if (vault) return backUp(); open(`${title("This backup isn't protected")}<p>Anyone who gets the file, or gets into your Gmail, could read it. Turn on the lock first and every backup is encrypted.</p><button class="btn" data-act="lock-setup">Turn on the lock</button><button class="btn alt" data-act="backup-open">Back up without protection</button>`); },
-  'backup-open': () => backUp(),
+  'backup-open': () => backUp(), 'update-now': () => updateNow(), 'check-update': () => checkForUpdate(),
   'cloud-setup': () => cloudSheet(),
   'cloud-now': () => once(async () => { changes++; target = state.cloud; await sync(); render(); toast(syncError || 'Saved to Google'); }),
   'cloud-off': b => { if (armed(b, 'Tap again to disconnect')) { const { cloud, ...rest } = state; if (commit(rest)) toast('Disconnected. Backups already in Drive stay there.'); } },
@@ -786,7 +832,6 @@ document.addEventListener('visibilitychange', () => {
   if (month === seenMonth) month = now;
   seenMonth = now; render();
 });
-// iPhone may allow Face ID to start by itself on opening; if not, the button does it.
-if (locked() && vault.face) faceUnlockKey().then(key => key && locked() && unlock(key)).catch(() => {});
+offerFace();
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => { registration = r; }).catch(() => {});
