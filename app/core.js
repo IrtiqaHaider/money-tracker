@@ -10,7 +10,7 @@ export const ACCOUNT_KINDS = ['Bank', 'Wallet', 'Cash', 'Card', 'Savings'];
 export const COLORS = 8;
 const MAX_MINOR = 1e13;
 
-export const emptyState = () => ({ version: 1, currency: 'PKR', accounts: [], people: [], goals: [], ranked: true, quiet: [], txs: [] });
+export const emptyState = () => ({ version: 1, currency: 'PKR', accounts: [], people: [], goals: [], ranked: true, quiet: [], buys: [], txs: [] });
 
 /** "1,250.50" -> 125050. Returns null when it isn't a plain non-negative amount. */
 export function parseAmount(text) {
@@ -107,7 +107,7 @@ export function quickAdds(state, today) {
   const map = new Map(STARTERS.map(([label, category]) => [label.toLowerCase(), { label, category, starter: true, count: 0, amounts: [], account: null }]));
   for (const t of newestFirst(state.txs)) {
     const label = t.note.trim(), key = label.toLowerCase();
-    if (t.type !== 'out' || !counts(t) || t.person || !label || label.length > 18 || t.date < since || t.date > today) continue;
+    if (t.type !== 'out' || !counts(t) || t.person || t.buy || !label || label.length > 18 || t.date < since || t.date > today) continue;
     const q = map.get(key) || { label, category: t.category, count: 0, amounts: [], account: null };
     if (!q.count) { q.category = t.category; q.account = t.account; }
     q.count++;
@@ -153,8 +153,8 @@ export function toCSV(state) {
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const rows = newestFirst(state.txs).map(t =>
-    [t.date, t.type, (t.amount / 100).toFixed(2), state.currency, name(t.account), t.to ? name(t.to) : '', t.category || '', t.person ? who(t.person) : '', t.owed ? 'Yes' : '', t.note || ''].map(cell).join(','));
-  return ['Date,Type,Amount,Currency,Account,To account,Category,Person,To be settled,Note', ...rows].join('\r\n');
+    [t.date, t.type, (t.amount / 100).toFixed(2), state.currency, name(t.account), t.to ? name(t.to) : '', t.category || '', t.person ? who(t.person) : '', t.owed ? 'Yes' : '', t.note || '', state.buys.find(b => b.id === t.buy)?.name ?? ''].map(cell).join(','));
+  return ['Date,Type,Amount,Currency,Account,To account,Category,Person,To be settled,Note,Installment for', ...rows].join('\r\n');
 }
 
 /** Checks a backup fully and returns a clean copy, or throws with a readable reason. */
@@ -190,6 +190,15 @@ export function readBackup(json) {
   });
   // Before goals could be reordered, the emergency fund always came first. Keep it that way for older data.
   if (!d.ranked) goals.sort((a, b) => (b.kind === 'emergency') - (a.kind === 'emergency'));
+  const bids = new Set();
+  if (d.buys !== undefined && !Array.isArray(d.buys)) bad();
+  const buys = (d.buys || []).map(b => {
+    if (!b || !str(b.id) || bids.has(b.id) || !str(b.name) || !str(b.first) || !/^\d{4}-\d{2}-\d{2}$/.test(b.first) || localDate(new Date(`${b.first}T12:00`)) !== b.first
+      || !Array.isArray(b.amounts) || !b.amounts.length || b.amounts.length > 360 || !b.amounts.every(n => Number.isSafeInteger(n) && n > 0)
+      || !Number.isInteger(b.before) || b.before < 0 || b.before > b.amounts.length || (b.person && !pids.has(b.person))) bad();
+    bids.add(b.id);
+    return { id: b.id, name: b.name, first: b.first, amounts: [...b.amounts], before: b.before, down: Number.isSafeInteger(b.down) && b.down > 0 ? b.down : 0, ...(b.person ? { person: b.person } : {}) };
+  });
   const usual = d.plan && [d.plan.in, d.plan.out].every(n => Number.isSafeInteger(n) && n >= 0) ? { plan: { in: d.plan.in, out: d.plan.out } } : {};
   const txIds = new Set();
   const txs = d.txs.map(t => {
@@ -201,7 +210,8 @@ export function readBackup(json) {
     const base = { id: t.id, type: t.type, amount: t.amount, account: t.account, date: t.date, note: str(t.note) ? t.note : '', created: Number(t.created) || 0 };
     if (t.type === 'transfer') return { ...base, to: t.to };
     if (t.person) base.person = t.person;
+    if (t.type === 'out' && bids.has(t.buy)) base.buy = t.buy;
     return t.owed ? { ...base, owed: true } : { ...base, category: str(t.category) ? t.category : 'Other' };
   });
-  return { version: 1, currency: d.currency, accounts, people, goals, ranked: true, quiet: (Array.isArray(d.quiet) ? d.quiet : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)), ...(d.look ? { look: readLook(d.look) } : {}), ...readCloud(d.cloud), ...usual, txs };
+  return { version: 1, currency: d.currency, accounts, people, goals, ranked: true, quiet: (Array.isArray(d.quiet) ? d.quiet : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)), ...(d.look ? { look: readLook(d.look) } : {}), ...readCloud(d.cloud), ...usual, buys, txs };
 }

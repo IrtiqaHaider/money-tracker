@@ -75,5 +75,5 @@ test('backup round-trips and rejects bad data', () => {
 });
 test('csv escapes quotes and formulas', () => {
   const s = sample(); s.txs = [tx('1', 'out', 100, 'a', '2026-12-01', { note: '=1+1, "x"' })];
-  assert.match(c.toCSV(s), /"'=1\+1, ""x"""$/);
+  assert.match(c.toCSV(s), /"'=1\+1, ""x""",$/);
 });

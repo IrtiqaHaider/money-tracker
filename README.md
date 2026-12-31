@@ -8,6 +8,6 @@ Everything you enter stays on your device unless you back it up. There is no acc
 - `node serve.mjs` previews it at http://localhost:4173
 - `node --test test/*.test.mjs` runs the logic tests
 - `node test/browser.mjs <folder>` runs the browser checks in Chrome (Windows path) and saves screenshots
-- `node test/browser.mjs <folder> --lock` checks the privacy lock
+- `node test/browser.mjs <folder> --lock` checks the privacy lock, `--update` updating, and `--buys` installments; add `--shots` to save screenshots
 
 The optional privacy lock encrypts data and backups with AES-256-GCM. The key opens with a password (PBKDF2, 600,000 rounds) or Face ID (WebAuthn PRF). There is no recovery without one of them.

@@ -1,4 +1,5 @@
-// End-to-end check in headless Chrome at iPhone size. Usage: node test/browser.mjs <screenshot folder> [--icons]
+// End-to-end check in headless Chrome at iPhone size. Usage: node test/browser.mjs <folder> [--shots] [--icons] [--lock | --update | --buys]
+// Every check runs either way; --shots also saves screenshots to the folder, which takes much longer.
 import { spawn } from 'node:child_process';
 import { cp, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -28,7 +29,8 @@ try {
   const js = async expression => { const r = await cmd('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception.description); return r.result.value; };
   const until = async (e, what = e) => { for (let i = 0; i < 100; i++) { if (await js(e).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } throw new Error('Never happened: ' + what); };
   const size = (width, height, k = 1) => cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: k, mobile: k > 1 });
-  const shot = async (file, full) => { await new Promise(r => setTimeout(r, 300)); await writeFile(file, Buffer.from((await cmd('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!full })).data, 'base64')); };
+  const pictures = process.argv.includes("--shots");
+  const shot = async (file, full) => { if (!pictures && !(file instanceof URL)) return; await new Promise(r => setTimeout(r, 300)); await writeFile(file, Buffer.from((await cmd('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!full })).data, 'base64')); };
   await cmd('Page.enable'); await cmd('Runtime.enable');
   if (icons) for (const n of [180, 512]) {
     await size(n, n);
@@ -47,6 +49,7 @@ try {
   main: {
   if (copy) { await (await import('./update-flow.mjs')).default({ copy, cmd, js, until, nav, click, set, submit, closed, text, errors, shot: n => shot(path.join(shots, n)) }); break main; }
   if (process.argv.includes('--lock')) { await (await import('./lock-flow.mjs')).default({ on, cmd, js, until, nav, click, set, submit, closed, text, saved, errors, profile, shot: n => shot(path.join(shots, n)) }); break main; }
+  if (process.argv.includes('--buys')) { await (await import('./buys-flow.mjs')).default({ js, until, nav, click, set, submit, closed, text, saved, errors, shot: n => shot(path.join(shots, n)) }); break main; }
   await nav(); await shot(path.join(shots, '1-welcome.png'));
 
   for (const [name, bal, last4, owed] of [['HBL', '85000', '1234'], ['Meezan', '120000', ''], ['Easypaisa', '4,500.50', ''], ['JazzCash', '0', ''], ['Cash', '7000', ''], ['Credit card', '15000', '', true], ['<img src=x onerror=alert(1)>', '0', '']]) {

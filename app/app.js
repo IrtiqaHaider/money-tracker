@@ -1,6 +1,7 @@
 import * as core from './core.js';
 import { weave } from './cloth.js';
 import * as plan from './plan.js';
+import * as B from './buys.js';
 import * as V from './vault.js';
 import { cloudUrl, send } from './cloud.js';
 import { insights, missedDay, LEARN_DAYS } from './insights.js';
@@ -44,7 +45,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 18; // keep in step with CACHE in sw.js
+const VERSION = 19; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -102,11 +103,12 @@ function setLook(change) {
 }
 darkSetting.addEventListener('change', applyLook);
 
-let tab = 'home', month = core.localDate().slice(0, 7), query = '', filter = '', personId = '';
+let tab = 'home', month = core.localDate().slice(0, 7), query = '', filter = '', personId = '', buyId = '';
 const money = n => esc(core.format(n, state.currency));
 const accountName = id => id === '' ? 'Outside my accounts' : state.accounts.find(a => a.id === id)?.name ?? 'Unknown';
 const person = id => state.people.find(p => p.id === id);
 const personName = id => person(id)?.name ?? 'Unknown';
+const buyOf = id => state.buys.find(b => b.id === id);
 const active = () => state.accounts.filter(a => !a.archived);
 const monthName = (m, opt = { month: 'long', year: 'numeric' }) => new Date(`${m}-01T12:00`).toLocaleDateString('en-GB', opt);
 const lastMonth = () => state.txs.reduce((m, t) => (t.date.slice(0, 7) > m ? t.date.slice(0, 7) : m), core.localDate().slice(0, 7));
@@ -118,7 +120,7 @@ const monthBar = () => `<div class="month"><button class="icon" data-act="month"
 const txRow = t => {
   const title = t.type === 'transfer' ? 'Transfer' : t.owed ? `${t.type === 'in' ? 'From' : 'For'} ${personName(t.person)}` : t.category;
   const where = t.type === 'transfer' ? `${accountName(t.account)} → ${accountName(t.to)}` : t.account ? accountName(t.account) : 'Outside';
-  const extra = [t.person && !t.owed && personName(t.person), t.note].filter(Boolean).map(x => ` · ${esc(x)}`).join('');
+  const extra = [t.buy && buyOf(t.buy)?.name, t.person && !t.owed && personName(t.person), t.note].filter(Boolean).map(x => ` · ${esc(x)}`).join('');
   const sign = { in: '+', out: '−', transfer: '' }[t.type];
   const badge = t.type === 'transfer' ? `<span class="badge">${icon('transfer')}</span>` : t.owed ? face(person(t.person)) : catBadge(t.category);
   return `<button class="row" data-act="edit-tx" data-id="${esc(t.id)}">${badge}<div><span>${esc(title)}</span><span class="soft small">${esc(where)}${extra}</span></div><span class="num ${t.type === 'in' ? 'plus' : ''}">${sign}${money(t.amount)}</span></button>`;
@@ -144,13 +146,14 @@ function home() {
   const open = state.people.map(p => ({ p, bal: core.personBalance(state, p) })).filter(x => x.bal);
   const sp = plan.split(state), hasSavings = savingsAccounts().length > 0, advice = state.goals.length ? plan.advise(state, core.localDate()) : null;
   const owedNote = sp.owed ? `<span class="small">Includes ${money(sp.owed)} you owe others</span>` : '';
-  return `${top}${updateCard()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
+  return `${top}${updateCard()}${dueCards()}${missedCard()}${vault ? '' : '<section class="card nudge"><div><strong>Protect your data</strong><span class="soft small">Lock Pocket with Face ID and a password.</span></div><button class="btn alt" data-act="lock-setup">Turn on</button></section>'}${backupDue() ? '<section class="card nudge"><div><strong>Time for a backup</strong><span class="soft small">Recent changes are only on this phone.</span></div><button class="btn alt" data-act="backup">Back up</button></section>' : ''}
   <section class="hero note"><span>${hasSavings ? 'Available to spend' : `Total across ${active().length} account${active().length === 1 ? '' : 's'} today`}</span><b>${money(sp.spend)}</b>${owedNote}${hasSavings ? `<div class="split"><span>Saved<strong>${money(sp.saved)}</strong></span><span>Everything<strong>${money(sp.spend + sp.saved)}</strong></span></div>` : ''}</section>
   <div class="wallets">${active().map(a => wallet(a, 'see-account')).join('')}</div>
   <section class="card quick"><div class="head"><h2>Quick add</h2><span class="soft small">Today ${money(core.spentOn(state, core.localDate()))}</span></div><div class="chips">${core.quickAdds(state, core.localDate()).map((q, i) => `<button data-act="quick" data-v="${i}" style="--t:${catOf(q.category)[0]}">${catIcon(q.category)}${esc(q.label)}</button>`).join('')}</div></section>
   <section class="card">${monthBar()}<div class="pair"><div><span class="soft small"><i class="key in"></i>Came in</span><b>${money(now.in)}</b></div><div><span class="soft small"><i class="key out"></i>Went out</span><b>${money(now.out)}</b></div></div>
     <div class="net"><span>${net < 0 ? 'Overspent by' : 'Left over'}</span><strong>${money(Math.abs(net))}</strong></div>${now.in ? `<div class="meter"><i style="width:${Math.min(100, (now.out / now.in) * 100)}%"></i></div><span class="soft small">You spent ${Math.round((now.out / now.in) * 100)}% of what came in</span>` : ''}${hasSavings ? `<div class="net"><span>Moved to savings</span><strong>${money(plan.savedIn(state, month))}</strong></div>` : ''}</section>
   ${advice ? `<section class="card"><div class="head"><h2>Saving for</h2><button class="link" data-act="tab" data-tab="goals">See plan</button></div>${advice.goals.map(g => goalRow({ goal: g.goal, have: g.now })).join('')}${advice.moves.length ? `<p class="soft small">Suggested this month: move ${money(advice.moves.reduce((n, m) => n + m.amount, 0))} to savings.</p>` : ''}</section>` : '<section class="card nudge"><div><strong>Save for something</strong><span class="soft small">An emergency fund, a car, or anything else.</span></div><button class="btn alt" data-act="tab" data-tab="goals">Plan it</button></section>'}
+  ${buysCard()}
   ${insightCard()}
   ${open.length ? `<section class="card"><h2>To settle</h2>${open.map(x => personRow(x.p)).join('')}</section>` : ''}
   ${months.some(x => x.in || x.out) ? `<section class="card"><div class="head"><h2>Six months</h2><div class="legend small soft"><span><i class="key in"></i>In</span><span><i class="key out"></i>Out</span></div></div>
@@ -183,7 +186,7 @@ function insightCard() {
 function activityList() {
   const q = query.trim().toLowerCase();
   const txs = core.newestFirst(state.txs.filter(t => t.date.startsWith(month) && (!filter || t.account === filter || t.to === filter)
-    && (!q || [t.type === 'transfer' ? 'transfer' : t.category, t.note, t.person && personName(t.person), accountName(t.account), t.to && accountName(t.to), core.toInput(t.amount)].join(' ').toLowerCase().includes(q))));
+    && (!q || [t.type === 'transfer' ? 'transfer' : t.category, t.note, t.buy && buyOf(t.buy)?.name, t.person && personName(t.person), accountName(t.account), t.to && accountName(t.to), core.toInput(t.amount)].join(' ').toLowerCase().includes(q))));
   if (!txs.length) return `<p class="soft">${q || filter ? 'No matches this month.' : `Nothing recorded in ${monthName(month)}.`}</p>`;
   let day = '';
   const spent = txs.reduce((n, t) => (t.type === 'out' ? n + t.amount : n), 0);
@@ -249,6 +252,39 @@ function personPage() {
   ${months.length ? `<section class="card"><h2>By month</h2><table><tr><th>Month</th><th>Received</th><th>Paid</th></tr>${months.map(m => `<tr><th>${monthName(m.month, { month: 'short', year: 'numeric' })}</th><td class="num">${money(m.in)}</td><td class="num">${money(m.out)}</td></tr>`).join('')}</table></section>
   <section class="card"><h2>History</h2>${txs.map(t => `<div class="day">${new Date(`${t.date}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>${txRow(t)}`).join('')}</section>` : ''}`;
 }
+// ---- installments ----
+const shortDay = d => new Date(`${d}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const dueText = d => { const n = B.daysUntil(d, core.localDate()); return n < 0 ? `was due ${shortDay(d)}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : `due ${shortDay(d)}`; };
+const buyRow = s => `<button class="cat goal" data-act="buy" data-id="${esc(s.buy.id)}">${catBadge('Installments')}<div><div><span>${esc(s.buy.name)}</span><span class="num">${s.done} of ${s.count} paid</span></div><div class="meter save"><i style="width:${(s.done / s.count) * 100}%"></i></div><span class="soft small">${s.next ? `${money(s.left)} left · next ${dueText(s.next.due)}` : `${money(s.paid + s.buy.down)} in total`}</span></div></button>`;
+/** Shown on Home when something is late or due within three days. */
+const dueCards = () => B.allStandings(state, core.localDate()).filter(s => s.next && B.daysUntil(s.next.due, core.localDate()) <= 3)
+  .map(s => `<section class="card nudge"><div><strong>${esc(s.buy.name)}${s.late ? `: ${s.late} late` : ''}</strong><span class="soft small">${s.late ? `${money(s.lateAmount)} ${s.late > 1 ? 'overdue' : dueText(s.next.due)}` : `${money(s.next.left)} ${dueText(s.next.due)}`}</span></div><button class="btn alt" data-act="pay-buy" data-id="${esc(s.buy.id)}">Record</button></section>`).join('');
+function buysCard() {
+  const list = B.allStandings(state, core.localDate()).filter(s => s.next);
+  return list.length ? `<section class="card"><div class="head"><h2>Installments</h2><button class="link" data-act="tab" data-tab="buys">See all</button></div>${list.map(buyRow).join('')}</section>`
+    : `<section class="card nudge"><div><strong>Installments</strong><span class="soft small">${state.buys.length ? 'Everything is paid off.' : 'Track a phone, a car or anything you pay for in parts.'}</span></div><button class="btn alt" data-act="tab" data-tab="buys">Open</button></section>`;
+}
+function buysPage() {
+  const all = B.allStandings(state, core.localDate()), now = all.filter(s => s.next), done = all.filter(s => !s.next), sum = now.reduce((n, s) => n + s.left, 0);
+  return `<div class="head"><button class="link" data-act="tab" data-tab="home">‹ Home</button></div><h1>Installments</h1>
+  ${now.length ? `<section class="hero note"><span>Left to pay on everything</span><b>${money(sum)}</b></section><section class="card"><h2>Paying now</h2>${now.map(buyRow).join('')}</section>` : ''}
+  ${all.length ? '' : '<section class="card empty"><h2>Bought something in parts?</h2><p>Add it once, then record each payment. Pocket keeps count of what is paid and what is left.</p><button class="btn" data-act="new-buy">Add a purchase</button></section>'}
+  ${done.length ? `<section class="card"><h2>Finished</h2>${done.map(buyRow).join('')}</section>` : ''}
+  ${all.length ? '<button class="btn" data-act="new-buy">Add a purchase</button>' : ''}`;
+}
+const PART = { paid: () => 'Paid', late: r => (r.got ? `Late · ${money(r.left)} left` : 'Late'), part: r => `Partly paid · ${money(r.left)} left`, pending: () => 'Pending' };
+const partRow = r => `<button class="row part ${r.status}" data-act="edit-part" data-v="${r.n - 1}"><span class="badge" aria-hidden="true">${r.n}</span><div><span>${shortDay(r.due)}</span><span class="soft small">${PART[r.status](r)}</span></div><span class="num">${money(r.amount)}</span></button>`;
+function buyPage() {
+  const b = buyOf(buyId), s = B.standing(state, b, core.localDate()), paid = s.rows.filter(r => r.status === 'paid'), open = s.rows.filter(r => r.status !== 'paid');
+  const fold = (label, rows) => (rows.length ? `<details><summary>${label}</summary>${rows.map(partRow).join('')}</details>` : '');
+  return `<div class="head"><button class="link" data-act="tab" data-tab="buys">‹ Installments</button><button class="link" data-act="edit-buy" data-id="${esc(b.id)}">Edit</button></div><h1>${esc(b.name)}</h1>
+  <section class="hero note"><span>${s.next ? 'Left to pay' : 'All paid'}</span><b>${money(s.next ? s.left : s.paid + b.down)}</b><div class="split"><span>Paid so far<strong>${money(s.paid + b.down)}</strong></span><span>Full cost<strong>${money(s.total + b.down)}</strong></span></div></section>
+  <section class="card"><div class="head"><h2>${s.done} of ${s.count} paid</h2><span class="soft">${s.pending} pending</span></div><div class="meter save"><i style="width:${(s.done / s.count) * 100}%"></i></div>
+    <span class="soft small">${s.next ? `Next: ${money(s.next.left)} ${dueText(s.next.due)}. Last one ${shortDay(s.end)}.` : s.extra ? `You paid ${money(s.extra)} more than planned.` : 'Nothing left to pay.'}${b.down ? ` The full cost includes a down payment of ${money(b.down)}.` : ''}${b.person ? ` For ${esc(personName(b.person))}.` : ''}</span></section>
+  ${s.next ? `<button class="btn" data-act="pay-buy" data-id="${esc(b.id)}">Record a payment</button><br>` : ''}
+  <section class="card"><h2>Installments</h2>${open.length ? '<p class="soft small">Tap one to change its amount.</p>' : ''}${open.slice(0, 6).map(partRow).join('')}${fold(`Show ${open.length - 6} later`, open.slice(6))}${fold(`Show ${paid.length} paid`, paid)}</section>
+  <section class="card"><h2>Payments</h2>${s.payments.length ? core.newestFirst(s.payments).map(t => `<div class="day">${shortDay(t.date)}</div>${txRow(t)}`).join('') : '<p class="soft">None recorded here yet.</p>'}${b.before ? `<p class="soft small">${b.before} paid before you added this.</p>` : ''}</section>`;
+}
 const lookCard = () => {
   const l = look(), cap = s => s[0].toUpperCase() + s.slice(1);
   return `<section class="card"><div class="head"><h2>Look</h2><button class="link" data-act="surprise">Surprise me</button></div>
@@ -282,8 +318,9 @@ function render(enter = false) {
   if (locked() && !broken) { view.className = ''; view.innerHTML = lockScreen(); $('#tabs').hidden = true; $('#tabs').innerHTML = ''; return; }
   view.className = enter ? 'enter' : '';
   if (tab === 'person' && !person(personId)) tab = 'people';
+  if (tab === 'buy' && !buyOf(buyId)) tab = 'buys';
   if (filter && !state.accounts.some(a => a.id === filter)) filter = '';
-  view.innerHTML = broken ? damaged() : { home, activity, accounts, people, person: personPage, goals: goalsPage, more }[tab]();
+  view.innerHTML = broken ? damaged() : { home, activity, accounts, people, person: personPage, goals: goalsPage, buys: buysPage, buy: buyPage, more }[tab]();
   const item = (id, label, ic) => `<button data-act="tab" data-tab="${id}" ${tab === id || (id === 'people' && tab === 'person') ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`;
   $('#tabs').hidden = !!broken;
   $('#tabs').innerHTML = item('home', 'Home', 'home') + item('activity', 'Activity', 'list') + `<button class="add" data-act="add" aria-label="Add a transaction">${icon('plus')}</button>` + item('accounts', 'Accounts', 'accounts') + item('people', 'People', 'people');
@@ -304,7 +341,7 @@ function newTx(over = {}) {
 function startTx(over) {
   const last = core.newestFirst(state.txs).sort((a, b) => b.created - a.created)[0];
   const account = active().some(a => a.id === last?.account) ? last.account : active()[0].id;
-  draft = { type: 'out', amount: '', account, to: '', category: '', person: '', owed: false, date: core.localDate(), note: '', ...over };
+  draft = { type: 'out', amount: '', account, to: '', category: '', person: '', owed: false, buy: '', date: core.localDate(), note: '', ...over };
 }
 function txSheet() {
   const d = draft, t = d.type;
@@ -319,6 +356,7 @@ function txSheet() {
     <div class="amount"><span class="soft">${esc(state.currency)}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" value="${esc(d.amount)}"></div>
     ${t !== 'transfer' && state.people.length ? `<label class="f">Person (optional)<select name="person"><option value="">No one</option>${state.people.map(p => `<option value="${esc(p.id)}" ${p.id === d.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     ${d.person ? `<label class="check"><input type="checkbox" name="owed" ${d.owed ? 'checked' : ''}><span>To be settled with ${esc(personName(d.person))}<br><span class="soft small">${d.owed ? 'Changes what you owe each other. Not counted as your income or spending.' : 'Counted as your own income or spending.'}</span></span></label>` : ''}` : ''}
+    ${t === 'out' && state.buys.length ? `<label class="f">Installment for (optional)<select name="buy"><option value="">Nothing</option>${state.buys.map(b => `<option value="${esc(b.id)}" ${b.id === d.buy ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>` : ''}
     ${list.length ? `<span class="soft small">Category</span><div class="chips">${list.map(c => `<button type="button" data-act="cat" data-v="${esc(c)}" aria-pressed="${c === d.category}" style="--t:${catOf(c)[0]}">${catIcon(c)}${esc(c)}</button>`).join('')}</div>` : ''}
     <label class="f">${{ out: 'Paid from', in: 'Received in', transfer: 'From' }[t]}<select name="account">${options(d.account)}${t !== 'transfer' && d.person ? `<option value="" ${d.account ? '' : 'selected'}>Outside my accounts</option>` : ''}</select>${t !== 'transfer' && d.person ? '<span class="hint">For older payments, or money paid directly, choose “Outside my accounts”. Your balances stay as they are.</span>' : ''}</label>
     ${t === 'transfer' ? `<label class="f">To<select name="to">${options(d.to, d.account)}</select></label>` : ''}
@@ -329,17 +367,18 @@ function txSheet() {
 /** The short form behind a shortcut: amount, account, save. Everything else is already known. */
 function quickSheet() {
   const d = draft;
-  open(`<form data-form="tx" novalidate>${title(esc(d.note))}
+  open(`<form data-form="tx" novalidate>${title(esc(d.title || d.note))}
     <div class="amount"><span class="soft">${esc(state.currency)}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" value="${esc(d.amount)}"></div>
+    ${d.hint ? `<p class="soft small">${d.hint}</p>` : ''}
     ${d.amounts.length ? `<div class="chips usual" aria-label="Recent amounts">${d.amounts.map(n => `<button type="button" data-act="amount" data-v="${core.toInput(n)}">${money(n)}</button>`).join('')}</div>` : ''}
-    <label class="f">Paid from<select name="account">${options(d.account)}</select></label>
+    <label class="f">Paid from<select name="account">${options(d.account)}${d.person ? '<option value="">Outside my accounts</option>' : ''}</select></label>
     <p class="err" role="alert"></p><button class="btn">Save</button><button type="button" class="btn alt" data-act="details">Change date or details</button></form>`);
   sheet.querySelector('[name=amount]').focus();
 }
 function readDraft() {
   const f = sheet.querySelector('form[data-form=tx]');
   if (f) {
-    for (const n of ['amount', 'account', 'to', 'person', 'date', 'note']) if (f.elements[n]) draft[n] = f.elements[n].value;
+    for (const n of ['amount', 'account', 'to', 'person', 'buy', 'date', 'note']) if (f.elements[n]) draft[n] = f.elements[n].value;
     if (f.elements.owed) draft.owed = f.elements.owed.checked;
   }
 }
@@ -352,10 +391,13 @@ function saveTx() {
   if (d.type === 'transfer' && !d.to) return fail('Add a second account to transfer between.');
   const who = d.type !== 'transfer' && d.person ? { person: d.person } : {}, owed = !!who.person && d.owed;
   if (d.type !== 'transfer' && !owed && !d.category) return fail('Pick a category.');
-  const t = { id: d.id || uid(), type: d.type, amount, account: d.account, date: d.date, note: d.note.trim(), created: d.created || Date.now(), ...(d.type === 'transfer' ? { to: d.to } : { ...who, ...(owed ? { owed: true } : { category: d.category }) }) };
+  const t = { id: d.id || uid(), type: d.type, amount, account: d.account, date: d.date, note: d.note.trim(), created: d.created || Date.now(), ...(d.type === 'out' && buyOf(d.buy) ? { buy: d.buy } : {}), ...(d.type === 'transfer' ? { to: d.to } : { ...who, ...(owed ? { owed: true } : { category: d.category }) }) };
   const txs = d.id ? state.txs.map(x => (x.id === d.id ? t : x)) : [...state.txs, t];
   month = t.date.slice(0, 7);
-  if (commit({ ...state, txs })) { sheet.close(); toast('Saved'); }
+  if (!commit({ ...state, txs })) return;
+  sheet.close();
+  const b = t.buy && buyOf(t.buy), s = b && B.standing(state, b, core.localDate());
+  toast(s ? `${b.name}: ${s.done} of ${s.count} paid` : 'Saved');
 }
 const pasteSheet = () => open(`<form data-form="paste">${title('From a bank message')}<label class="f">Paste the SMS or notification<textarea name="msg" placeholder="PKR 2,500 debited from A/C 1234…"></textarea></label><p class="soft small">It stays on this phone. You check the details before saving.</p><p class="err" role="alert"></p><button class="btn">Read message</button></form>`);
 
@@ -471,6 +513,61 @@ function saveEstimate(form) {
   if (commit({ ...state, plan: { in: i, out: o } })) { sheet.close(); toast('Saved'); }
 }
 
+let bf = null;
+function editBuy(id) {
+  const b = buyOf(id), cur = esc(state.currency);
+  bf = b || null;
+  open(`<form data-form="buy" novalidate>${title(b ? 'Edit purchase' : 'Add a purchase')}
+    <label class="f">What is it?<input name="name" maxlength="40" autocomplete="off" placeholder="e.g. Phone, Car, Fridge" value="${esc(b?.name)}"></label>
+    ${b ? '' : `<label class="f">One installment (${cur})<input name="amount" inputmode="decimal" autocomplete="off"><span class="hint">If they vary, enter the usual one. You can change any of them later.</span></label>`}
+    <div class="two"><label class="f">How many in total<input name="count" inputmode="numeric" autocomplete="off" value="${b ? b.amounts.length : ''}"></label><label class="f">Already paid<input name="before" inputmode="numeric" autocomplete="off" placeholder="0" value="${b?.before || ''}"></label></div>
+    <label class="f">First installment was or is due<input type="date" name="first" value="${esc(b?.first ?? core.localDate())}"><span class="hint">The others follow on the same day each month.</span></label>
+    <label class="f">Down payment (optional, ${cur})<input name="down" inputmode="decimal" autocomplete="off" placeholder="0" value="${b?.down ? core.toInput(b.down) : ''}"><span class="hint">Added to the full cost only. If you're paying it now, also add it as money out.</span></label>
+    ${state.people.length ? `<label class="f">For someone else? (optional)<select name="person"><option value="">No, it's mine</option>${state.people.map(p => `<option value="${esc(p.id)}" ${p.id === b?.person ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+    <div class="outcome" id="outcome" aria-live="polite"></div>
+    <p class="err" role="alert"></p><button class="btn">Save</button>${b ? '<button type="button" class="btn danger" data-act="delete-buy">Delete</button>' : ''}</form>`);
+  buyOutcome();
+}
+/** The purchase as typed, or an error to show. */
+function readBuy() {
+  const f = sheet.querySelector('[data-form=buy]').elements, whole = s => (/^\d+$/.test(s.trim()) ? Number(s) : null);
+  const name = f.name.value.trim(), amount = bf ? null : core.parseAmount(f.amount.value), count = whole(f.count.value), before = whole(f.before.value || '0'), down = core.parseAmount(f.down.value.trim() || '0');
+  if (!name) return { error: 'Give it a name.' };
+  if (!bf && !amount) return { error: 'Enter the amount of one installment.' };
+  if (!(count >= 1 && count <= 360)) return { error: 'Enter how many installments there are, from 1 to 360.' };
+  if (before === null || before > count) return { error: `Enter how many are already paid, from 0 to ${count}.` };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.first.value)) return { error: 'Pick the first due date.' };
+  if (down === null) return { error: 'Enter the down payment as a number, or leave it empty.' };
+  return { buy: { id: bf?.id || uid(), name, first: f.first.value, amounts: bf ? B.resize(bf.amounts, count) : Array(count).fill(amount), before, down, ...(f.person?.value ? { person: f.person.value } : {}) } };
+}
+function buyOutcome() {
+  const { buy: b } = readBuy();
+  $('#outcome').innerHTML = b ? `<strong>Full cost ${money(b.amounts.reduce((n, a) => n + a, b.down))}</strong><p>${b.amounts.length - b.before} left to pay. The last one is due ${shortDay(B.dueDate(b.first, b.amounts.length - 1))}.</p>` : '';
+}
+function saveBuy() {
+  const { buy: b, error } = readBuy();
+  if (error) return fail(error);
+  if (commit({ ...state, buys: bf ? state.buys.map(x => (x.id === b.id ? b : x)) : [...state.buys, b] })) { sheet.close(); toast('Saved'); }
+}
+function payBuy(id) {
+  const b = buyOf(id), { next } = B.standing(state, b, core.localDate());
+  if (!active().length) { toast('Add an account first'); return editAccount(); }
+  startTx({ category: 'Installments', buy: id, person: b.person || '', owed: !!person(b.person)?.settles, amount: core.toInput(next.left), amounts: [], title: b.name,
+    hint: `${money(next.left)} is left on installment ${next.n}. Pay less, and the rest stays pending. Pay more, and it counts towards the next one.` });
+  quickSheet(); sheet.querySelector('[name=amount]').select();
+}
+let pf = null;
+function editPart(i) {
+  const b = buyOf(buyId); pf = { i, later: false };
+  open(`<form data-form="part" novalidate>${title(`Installment ${i + 1}`)}<p class="soft">Due ${shortDay(B.dueDate(b.first, i))}</p><label class="f">Amount (${esc(state.currency)})<input name="amount" inputmode="decimal" autocomplete="off" value="${core.toInput(b.amounts[i])}"></label>
+    ${i < b.amounts.length - 1 ? seg('later', [['no', 'Only this one'], ['yes', 'This and later']], 'no') : ''}<p class="err" role="alert"></p><button class="btn">Save</button></form>`);
+}
+function savePart(form) {
+  const amount = core.parseAmount(form.elements.amount.value);
+  if (!amount) return fail('Enter an amount, like 15000.');
+  if (commit({ ...state, buys: state.buys.map(b => (b.id === buyId ? { ...b, amounts: B.changeAmount(b.amounts, pf.i, amount, pf.later) } : b)) })) { sheet.close(); toast('Saved'); }
+}
+
 let pers = null;
 function editPerson(id) {
   const p = person(id), bal = p ? core.personBalance(state, p) : 0;
@@ -481,7 +578,7 @@ function editPerson(id) {
     <div id="settle-part" ${pers.settles ? '' : 'hidden'}><label class="f">Unsettled amount (${esc(state.currency)})<input name="bal" inputmode="decimal" autocomplete="off" placeholder="0" value="${bal ? core.toInput(bal) : ''}"><span class="hint">Enter what is left today. Or enter the amount you started with, then add each past payment.</span></label>
     ${seg('side', [['me', 'I owe them'], ['them', 'They owe me']], pers.side)}</div>
     <div id="record-part" ${pers.settles ? 'hidden' : ''}><label class="f">Already sent before today (${esc(state.currency)})<input name="before" inputmode="decimal" autocomplete="off" placeholder="0" value="${p?.before ? core.toInput(p.before) : ''}"><span class="hint">Optional. Added to the total only, not to your spending. Leave out anything you will add one by one.</span></label></div>
-    <p class="err" role="alert"></p><button class="btn">Save</button>${p && !state.txs.some(t => t.person === id) ? '<button type="button" class="btn danger" data-act="delete-person">Delete</button>' : ''}</form>`);
+    <p class="err" role="alert"></p><button class="btn">Save</button>${p && !state.txs.some(t => t.person === id) && !state.buys.some(b => b.person === id) ? '<button type="button" class="btn danger" data-act="delete-person">Delete</button>' : ''}</form>`);
 }
 function savePerson(form) {
   const f = form.elements, name = f.name.value.trim(), { p } = pers, typed = core.parseAmount(f.bal.value.trim() || '0');
@@ -742,7 +839,11 @@ const actions = {
   add: () => newTx(), close: () => sheet.close(), paste: () => { readDraft(); pasteSheet(); },
   type: b => { readDraft(); if (draft.type !== b.dataset.v) { draft.type = b.dataset.v; draft.category = ''; } txSheet(); },
   cat: b => { draft.category = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
-  'edit-tx': b => { const t = state.txs.find(x => x.id === b.dataset.id); draft = { to: '', category: '', person: '', owed: false, ...t, amount: core.toInput(t.amount) }; txSheet(); },
+  buy: b => { buyId = b.dataset.id; tab = 'buy'; render(true); scrollTo(0, 0); },
+  'new-buy': () => editBuy(), 'edit-buy': b => editBuy(b.dataset.id), 'pay-buy': b => payBuy(b.dataset.id), 'edit-part': b => editPart(+b.dataset.v),
+  later: b => { pf.later = b.dataset.v === 'yes'; press(b); },
+  'delete-buy': b => { if (armed(b, 'Tap again. Payments stay in Activity') && commit({ ...state, buys: state.buys.filter(x => x.id !== bf.id), txs: state.txs.map(t => { if (t.buy !== bf.id) return t; const { buy, ...rest } = t; return rest; }) })) { sheet.close(); toast('Deleted. The payments are still in Activity.'); } },
+  'edit-tx': b => { const t = state.txs.find(x => x.id === b.dataset.id); draft = { to: '', category: '', person: '', owed: false, buy: '', ...t, amount: core.toInput(t.amount) }; txSheet(); },
   'delete-tx': b => { if (armed(b, 'Tap again to delete') && commit({ ...state, txs: state.txs.filter(t => t.id !== draft.id) })) { sheet.close(); toast('Deleted'); } },
   'new-account': () => editAccount(), 'edit-account': b => editAccount(b.dataset.id),
   kind: b => { acct.kind = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
@@ -796,6 +897,8 @@ document.addEventListener('submit', e => {
   if (form.dataset.form === 'tx') saveTx();
   if (form.dataset.form === 'account') saveAccount(form);
   if (form.dataset.form === 'goal') saveGoal();
+  if (f === 'buy') saveBuy();
+  if (f === 'part') savePart(form);
   if (form.dataset.form === 'estimate') saveEstimate(form);
   if (form.dataset.form === 'person') savePerson(form);
   if (form.dataset.form === 'paste') {
@@ -809,6 +912,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.closest('[data-form=goal]')) { readGoal(); $('#outcome').innerHTML = goalOutcome(); }
+  if (e.target.closest('[data-form=buy]')) buyOutcome();
   if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = activityList(); } });
 document.addEventListener('change', e => {
   const t = e.target;
@@ -816,6 +920,7 @@ document.addEventListener('change', e => {
   if (t.id === 'file' && t.files[0]) { chooseBackup(t.files[0]); t.value = ''; }
   if (t.id === 'currency') { const c = t.value.trim().toUpperCase(); if (/^[A-Z]{3}$/.test(c)) commit({ ...state, currency: c }); else { t.value = state.currency; toast('Use a 3-letter code, like PKR'); } }
   if (t.name === 'person' && t.closest('[data-form=tx]')) { readDraft(); draft.owed = !!person(draft.person)?.settles; txSheet(); }
+  if (t.name === 'buy' && t.closest('[data-form=tx]')) { readDraft(); if (draft.buy && !draft.category) draft.category = 'Installments'; txSheet(); }
   if (t.name === 'owed' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
   if (t.name === 'account' && draft?.type === 'transfer' && t.closest('[data-form=tx]')) { readDraft(); txSheet(); }
 });

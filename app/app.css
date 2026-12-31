@@ -82,6 +82,9 @@ label.f textarea{min-height:110px;resize:vertical}label.check{display:flex;gap:1
 
 .steps{padding-left:22px;margin:0 0 14px}.steps li{margin-bottom:8px;overflow-wrap:anywhere}
 
+/* Installments */
+.part .badge{font-weight:650;font-family:var(--round)}.part.paid{opacity:.7}.part.late .small{color:var(--danger);font-weight:600}
+
 /* Look picker: each choice is a small stitched pocket on its own paper. */
 .looks{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0 18px}.looks.six{grid-template-columns:repeat(3,1fr)}
 .looks button{min-width:0;font-size:13px;padding:0 0 4px;border-radius:16px}.looks span{display:block;margin-top:6px}
