@@ -1,5 +1,5 @@
 // Opens instantly and offline from the cache, and refreshes the cache for next time.
-const CACHE = 'pocket-23';
+const CACHE = 'pocket-24';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'cloth.js', 'plan.js', 'themes.js', 'insights.js', 'vault.js', 'buys.js', 'cloud.js', 'google-backup.txt', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('pocket-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

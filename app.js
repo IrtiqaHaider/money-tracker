@@ -47,7 +47,7 @@ const cloth = i => { const [, c, t] = COLORS[Math.max(0, i) % COLORS.length]; re
 
 if (window.top !== window.self) { document.body.textContent = 'Open Pocket directly, not inside another page.'; throw new Error('framed'); }
 
-const VERSION = 23; // keep in step with CACHE in sw.js
+const VERSION = 24; // keep in step with CACHE in sw.js
 const VAULT_KEY = 'pocket.vault', LOOK_KEY = 'pocket.look', TRIES_KEY = 'pocket.tries', HIDE_KEY = 'pocket.hide';
 let state = core.emptyState(), broken = null;
 let vault = null, vkey = null; // the encrypted copy, and its key while unlocked
@@ -872,7 +872,7 @@ const actions = {
   cat: b => { draft.category = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
   buy: b => { buyId = b.dataset.id; tab = 'buy'; render(true); scrollTo(0, 0); },
   'new-buy': () => editBuy(), 'edit-buy': b => editBuy(b.dataset.id), 'pay-buy': b => payBuy(b.dataset.id), 'edit-part': b => editPart(+b.dataset.v),
-  hide: () => { localStorage.setItem(HIDE_KEY, hidden() ? '0' : '1'); render(); $('.hero [data-act=hide]')?.focus({ preventScroll: true }); },
+  hide: b => { const keys = b.matches(':focus-visible'); localStorage.setItem(HIDE_KEY, hidden() ? '0' : '1'); render(); if (keys) $('.hero button[data-act=hide]')?.focus({ preventScroll: true }); /* only for keyboards: after a tap it would draw a ring */ },
   'edit-other': b => editOther(b.dataset.id), another: () => { readDraft(); saveOther(true); },
   'delete-other': b => { if (armed(b, 'Tap again to delete') && setOthers(draft.buy, buyOf(draft.buy).others.filter(o => o.id !== draft.other))) { sheet.close(); toast('Deleted'); } },
   later: b => { pf.later = b.dataset.v === 'yes'; press(b); },
